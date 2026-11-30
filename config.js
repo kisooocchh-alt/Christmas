@@ -4,8 +4,8 @@
 //   call the locked-down functions in supabase/schema.sql.)
 // ---------------------------------------------------------------
 export const CONFIG = {
-  SUPABASE_URL: '',          // e.g. 'https://abcdefgh.supabase.co'
-  SUPABASE_KEY: '',          // Project Settings → API → anon / publishable key
+  SUPABASE_URL: 'https://dlnetsyzbjxzqlgoxdyd.supabase.co',          // e.g. 'https://abcdefgh.supabase.co'
+  SUPABASE_KEY: 'sb_publishable_kcG2bLOb3DkPnzUHo31UzA_ZEBi-XYJ',          // Project Settings → API → anon / publishable key
 
   // Background music: official Wham! "Last Christmas" video on YouTube.
   YOUTUBE_VIDEO_ID: 'E8gmARGvPlI',
