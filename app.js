@@ -1,0 +1,669 @@
+import * as THREE from './vendor/three.module.js';
+import { CONFIG, TAROT } from './config.js';
+
+/* =================================================================
+   Backend (Supabase RPC)
+   ================================================================= */
+const connected = Boolean(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_KEY);
+const demo = !connected && new URLSearchParams(location.search).has('demo');
+
+async function rpc(fn, args = {}) {
+  if (demo) return demoRpc(fn, args);
+  const headers = { apikey: CONFIG.SUPABASE_KEY, 'Content-Type': 'application/json' };
+  if (CONFIG.SUPABASE_KEY.startsWith('eyJ')) headers.Authorization = `Bearer ${CONFIG.SUPABASE_KEY}`;
+  const res = await fetch(`${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/${fn}`, {
+    method: 'POST', headers, body: JSON.stringify(args),
+  });
+  if (!res.ok) {
+    let msg = '';
+    try { msg = (await res.json()).message; } catch { /* ignore */ }
+    throw new Error(msg || `Server error (${res.status})`);
+  }
+  return res.json();
+}
+
+// Local preview only (?demo with no Supabase configured). Password is "demo".
+const demoState = { confirmed: new URLSearchParams(location.search).has('all') ? [...TAROT] : ['The Star', 'The Sun', 'Ace of Cups'], views: [] };
+function demoRpc(fn, a) {
+  const ok = a.p_pass === 'demo';
+  const isAdmin = (a.p_name || '').trim().toLowerCase() === 'kinson';
+  const name = (a.p_name || '').trim();
+  const tarot = TAROT[Math.abs([...name].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)) % TAROT.length];
+  if (fn === 'confirmed_snowmen') return [...demoState.confirmed];
+  if (!ok) return { ok: false };
+  if (fn === 'open_letter') {
+    if (isAdmin) return { ok: true, admin: true };
+    demoState.views.push({ name, ip: '203.0.113.7', user_agent: navigator.userAgent, viewed_at: new Date().toISOString() });
+    return { ok: true, admin: false, name, tarot, confirmed: demoState.confirmed.includes(tarot),
+      letter: `Dear ${name},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!` };
+  }
+  if (fn === 'confirm_letter') { if (!demoState.confirmed.includes(tarot)) demoState.confirmed.push(tarot); return { ok: true, tarot }; }
+  if (fn === 'admin_report') {
+    return { ok: isAdmin, failed_logins_7d: 2, log: [...demoState.views].reverse(),
+      people: TAROT.map((t, i) => ({ name: `Person ${i + 1}`, tarot: t, views: i % 3 ? 0 : 2,
+        first_viewed: i % 3 ? null : new Date(Date.now() - 864e5).toISOString(),
+        last_viewed: i % 3 ? null : new Date().toISOString(),
+        last_ip: i % 3 ? null : '203.0.113.' + i, ips: i % 3 ? [] : ['203.0.113.' + i],
+        confirmed_at: demoState.confirmed.includes(t) ? new Date().toISOString() : null })) };
+  }
+}
+
+/* =================================================================
+   Three.js scene
+   ================================================================= */
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = makeSkyTexture();
+scene.fog = new THREE.Fog(0x14224a, 16, 40);
+
+const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 120);
+const LOOK = new THREE.Vector3(0, 2.6, 0);
+function layoutCamera() {
+  const w = window.innerWidth, h = window.innerHeight, a = w / h;
+  renderer.setSize(w, h, false);
+  camera.aspect = a;
+  const portrait = a < 0.9;
+  const dist = portrait ? 15.5 : a < 1.25 ? 16 : 14;
+  const camY = portrait ? 9.5 : 4.6 + (dist - 14) * 0.2;
+  LOOK.set(0, portrait ? 1.2 : 2.6, portrait ? -2 : 0);
+  camera.position.set(0, camY, dist + LOOK.z);
+  camera.lookAt(LOOK);
+  camera.updateProjectionMatrix();
+  const halfW = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * a;
+  layoutFit = THREE.MathUtils.clamp((halfW - 1) / 8.6, 0.42, 1);
+  mailbox.position.x = layoutFit < 0.7 ? 1.75 : 3.9;
+  mailbox.rotation.y = layoutFit < 0.7 ? -0.2 : -0.45;
+  mailbox.position.z = layoutFit < 0.7 ? 3.6 : 1.6;
+  snowmen.forEach((s, t) => {
+    s.group.position.copy(slot(TAROT.indexOf(t)));
+    s.group.lookAt(camera.position.x, 0, camera.position.z);
+    s.label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1);
+  });
+}
+const labelK = () => (layoutFit < 0.7 ? 0.62 : 1);
+
+function makeSkyTexture() {
+  const c = document.createElement('canvas'); c.width = 2; c.height = 512;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 512);
+  grd.addColorStop(0, '#050a1f'); grd.addColorStop(0.55, '#12224f'); grd.addColorStop(1, '#2a3d74');
+  g.fillStyle = grd; g.fillRect(0, 0, 2, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------- Lights ----------
+scene.add(new THREE.HemisphereLight(0xa9c1ff, 0x30284a, 0.85));
+const moon = new THREE.DirectionalLight(0xd6e4ff, 1.25);
+moon.position.set(-7, 14, 8);
+moon.castShadow = true;
+moon.shadow.mapSize.set(2048, 2048);
+Object.assign(moon.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 45 });
+moon.shadow.bias = -0.0005;
+scene.add(moon);
+const warm = new THREE.PointLight(0xffb070, 40, 16, 2);
+warm.position.set(0.5, 2.4, 3.4);
+scene.add(warm);
+
+// ---------- Ground & snow mounds ----------
+const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6ff, roughness: 0.95 });
+const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 72), snowMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+[[-4.5, -3, 1.6], [5, -4, 2], [-8, 1, 1.4], [8.5, 0, 1.2], [-2.5, -7, 2.4], [3, -9, 2.6], [-10, -6, 3], [11, -7, 2.6]]
+  .forEach(([x, z, r]) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 12), snowMat);
+    m.scale.y = 0.28; m.position.set(x, 0, z); m.receiveShadow = true; scene.add(m);
+  });
+
+// Little pine forest in the distance
+const pineMat = new THREE.MeshStandardMaterial({ color: 0x163f2c, roughness: 0.9 });
+for (let i = 0; i < 26; i++) {
+  const a = (i / 26) * Math.PI * 1.3 - Math.PI * 0.65 + Math.PI;
+  const r = 17 + (i % 4) * 2.2;
+  const h = 3 + ((i * 7) % 5) * 0.7;
+  const pine = new THREE.Mesh(new THREE.ConeGeometry(h * 0.33, h, 10), pineMat);
+  pine.position.set(Math.sin(a) * r, h / 2, -Math.abs(Math.cos(a) * r) - 4);
+  scene.add(pine);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.14, h * 0.32, 10), snowMat);
+  cap.position.set(pine.position.x, h * 0.86, pine.position.z);
+  scene.add(cap);
+}
+
+// ---------- Christmas tree ----------
+const tree = new THREE.Group();
+scene.add(tree);
+
+const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 1.3, 16),
+  new THREE.MeshStandardMaterial({ color: 0x5b3a22, roughness: 0.9 }));
+trunk.position.y = 0.65; trunk.castShadow = true; tree.add(trunk);
+
+const layers = [];
+const greens = [0x1b5e34, 0x1f6b3a, 0x22753f, 0x267f45, 0x2a8a4b];
+for (let i = 0; i < 5; i++) {
+  const r = 2.15 - i * 0.39, h = 1.75 - i * 0.12, base = 1.05 + i * 0.86;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 48, 1),
+    new THREE.MeshStandardMaterial({ color: greens[i], roughness: 0.75 }));
+  cone.position.y = base + h / 2; cone.castShadow = true; cone.receiveShadow = true;
+  tree.add(cone);
+  // snow dusting on each tier rim
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.96, 0.06, 6, 48), snowMat);
+  rim.rotation.x = Math.PI / 2; rim.position.y = base + 0.04; tree.add(rim);
+  layers.push({ r, h, base });
+}
+const treeTop = layers[4].base + layers[4].h;
+function surfaceR(y) {
+  let r = 0;
+  for (const L of layers) { const t = (y - L.base) / L.h; if (t >= 0 && t <= 1) r = Math.max(r, L.r * (1 - t)); }
+  return r;
+}
+
+// Ornaments
+const ornColors = [0xd7263d, 0xf2c14e, 0xd8dee9, 0x2e86de, 0xc8102e, 0xb388eb];
+const ornMats = ornColors.map(c => new THREE.MeshStandardMaterial({ color: c, metalness: 0.65, roughness: 0.22, emissive: c, emissiveIntensity: 0.08 }));
+const rand = mulberry32(2026);
+for (let i = 0; i < 72; i++) {
+  const y = 1.25 + rand() * (treeTop - 1.9);
+  const a = rand() * Math.PI * 2;
+  const r = surfaceR(y) + 0.07;
+  const s = 0.085 + rand() * 0.06;
+  const orn = new THREE.Mesh(new THREE.SphereGeometry(s, 16, 12), ornMats[i % ornMats.length]);
+  orn.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+  orn.castShadow = true;
+  tree.add(orn);
+}
+// Candy canes
+const caneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, map: stripeTexture() });
+for (let i = 0; i < 10; i++) {
+  const y = 1.6 + (i / 10) * 3.2, a = i * 2.4 + 0.5, r = surfaceR(y) + 0.06;
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 0.1, 0), new THREE.Vector3(0.05, 0.2, 0), new THREE.Vector3(0.12, 0.17, 0)]);
+  const cane = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.025, 8), caneMat);
+  cane.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+  cane.rotation.y = -a;
+  tree.add(cane);
+}
+function stripeTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#d0142c'; for (let i = -64; i < 128; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 8, 0); g.lineTo(i + 8 - 64, 64); g.lineTo(i - 64, 64); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 1); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// Fairy lights (twinkling)
+const bulbColors = [0xffd27a, 0xff6b6b, 0x7ad3ff, 0x9dff9d];
+const bulbMats = bulbColors.map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.6 }));
+const bulbGeo = new THREE.SphereGeometry(0.045, 8, 6);
+const NB = 170;
+for (let k = 0; k < NB; k++) {
+  const s = k / NB, y = 1.2 + s * (treeTop - 1.55), a = s * Math.PI * 2 * 7.5;
+  const r = surfaceR(y) + 0.045;
+  const b = new THREE.Mesh(bulbGeo, bulbMats[k % bulbMats.length]);
+  b.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+  tree.add(b);
+}
+// Gold garland
+{
+  const pts = [];
+  for (let k = 0; k <= 300; k++) {
+    const s = k / 300, y = 1.15 + s * (treeTop - 1.7), a = s * Math.PI * 2 * 4.5 + 1.3;
+    const r = surfaceR(y) + 0.05; pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
+  }
+  const garland = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 600, 0.028, 6),
+    new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 0.9, roughness: 0.25, emissive: 0x3a2a00 }));
+  tree.add(garland);
+}
+// Star
+const star = (() => {
+  const shape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 0.19 : 0.44, a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    i ? shape.lineTo(x, y) : shape.moveTo(x, y);
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 });
+  geo.center();
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xffb300, emissiveIntensity: 1.4, metalness: 0.5, roughness: 0.3 }));
+  m.position.y = treeTop + 0.3;
+  tree.add(m);
+  const glow = new THREE.PointLight(0xffcf66, 6, 6, 2); glow.position.y = treeTop + 0.3; tree.add(glow);
+  return m;
+})();
+
+// Gifts under the tree (don't spin)
+const gifts = new THREE.Group(); scene.add(gifts);
+[[1.5, 1.2, 0xc8102e, 0xf2c14e, 0.55], [-1.6, 1.0, 0x2e86de, 0xffffff, 0.5], [0.3, 2.0, 0x1f9d55, 0xc8102e, 0.45],
+ [-0.9, 1.9, 0xf2c14e, 0xc8102e, 0.38], [2.1, -0.4, 0x8e44ad, 0xf2c14e, 0.42], [-2.2, -0.6, 0xc8102e, 0xffffff, 0.4]]
+  .forEach(([x, z, c, rc, s], i) => {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.85, s), new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 }));
+    box.position.y = s * 0.425; box.castShadow = true; g.add(box);
+    const rm = new THREE.MeshStandardMaterial({ color: rc, roughness: 0.4, metalness: 0.3 });
+    const r1 = new THREE.Mesh(new THREE.BoxGeometry(s + 0.01, s * 0.86, s * 0.14), rm); r1.position.y = s * 0.425; g.add(r1);
+    const r2 = new THREE.Mesh(new THREE.BoxGeometry(s * 0.14, s * 0.86, s + 0.01), rm); r2.position.y = s * 0.425; g.add(r2);
+    const bow = new THREE.Mesh(new THREE.TorusKnotGeometry(s * 0.1, s * 0.035, 40, 6, 2, 3), rm); bow.position.y = s * 0.9; g.add(bow);
+    g.position.set(x, 0, z); g.rotation.y = i * 0.7; gifts.add(g);
+  });
+
+// ---------- Mailbox ----------
+const mailbox = new THREE.Group();
+mailbox.position.set(3.9, 0, 1.6);
+mailbox.rotation.y = -0.45;
+mailbox.userData.base = 1.3;
+scene.add(mailbox);
+{
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.85 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.4, metalness: 0.25 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x8f0b20, roughness: 0.5, metalness: 0.2 });
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.15, 0.17), wood); post.position.y = 0.575; post.castShadow = true; mailbox.add(post);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.95), red); body.position.y = 1.36; body.castShadow = true; mailbox.add(body);
+  const topGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.95, 28, 1, false, 0, Math.PI);
+  topGeo.rotateX(Math.PI / 2); topGeo.rotateZ(Math.PI / 2);
+  const top = new THREE.Mesh(topGeo, red); top.position.y = 1.57; top.castShadow = true; mailbox.add(top);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.44, 0.03), dark); door.position.set(0, 1.36, 0.485); mailbox.add(door);
+  const doorTop = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.03, 28, 1, false, -Math.PI / 2, Math.PI), dark);
+  doorTop.rotation.x = Math.PI / 2; doorTop.position.set(0, 1.57, 0.485); mailbox.add(doorTop);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 8, 16, Math.PI), new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 0.9, roughness: 0.2 }));
+  handle.position.set(0, 1.62, 0.51); mailbox.add(handle);
+  // letter peeking out
+  const env = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.26, 0.01), new THREE.MeshStandardMaterial({ color: 0xfdf6e3, roughness: 0.8 }));
+  env.position.set(0, 1.42, 0.52); env.rotation.z = 0.08; mailbox.add(env);
+  const seal = new THREE.Mesh(new THREE.CircleGeometry(0.035, 16), new THREE.MeshStandardMaterial({ color: 0xc8102e }));
+  seal.position.set(0, 1.42, 0.527); mailbox.add(seal);
+  // flag
+  const flagPole = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.5, 0.03), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.6 }));
+  flagPole.position.set(0.33, 1.6, -0.15); mailbox.add(flagPole);
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.24), new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 0.3, roughness: 0.4 }));
+  flag.position.set(0.335, 1.77, -0.03); mailbox.add(flag);
+  // snow cap
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 12), snowMat);
+  cap.scale.set(1, 0.32, 1.5); cap.position.y = 1.86; mailbox.add(cap);
+  // bow
+  const bow = new THREE.Mesh(new THREE.TorusKnotGeometry(0.07, 0.022, 40, 6, 2, 3), new THREE.MeshStandardMaterial({ color: 0x1f9d55 }));
+  bow.position.set(0, 1.1, 0.5); mailbox.add(bow);
+}
+// generous invisible hit-box so it's easy to tap
+const mailHit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 1.4), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+mailHit.position.y = 1.15; mailbox.add(mailHit);
+// floating "click me" label
+const mailLabel = makeLabel('✉  Click me!', { bg: 'rgba(200,16,46,0.92)', w: 420, h: 120, font: 'bold 54px Nunito, sans-serif' });
+mailLabel.scale.set(1.3, 0.37, 1);
+mailLabel.position.set(0, 2.45, 0);
+mailbox.add(mailLabel);
+
+// ---------- Falling snow ----------
+const SNOW_N = window.innerWidth < 700 ? 1800 : 3200;
+const snowGeo = new THREE.BufferGeometry();
+const snowPos = new Float32Array(SNOW_N * 3), snowSpd = new Float32Array(SNOW_N), snowPhase = new Float32Array(SNOW_N);
+for (let i = 0; i < SNOW_N; i++) {
+  snowPos[i * 3] = (Math.random() - 0.5) * 44;
+  snowPos[i * 3 + 1] = Math.random() * 20;
+  snowPos[i * 3 + 2] = (Math.random() - 0.5) * 34 - 3;
+  snowSpd[i] = 0.5 + Math.random() * 0.9;
+  snowPhase[i] = Math.random() * Math.PI * 2;
+}
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const flake = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.4, 'rgba(255,255,255,.8)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+})();
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ size: 0.16, map: flake, transparent: true, depthWrite: false, opacity: 0.95 }));
+scene.add(snow);
+
+// ---------- Snowmen ----------
+const snowmen = new Map(); // tarot -> {group, born}
+const scarfColors = [0xc8102e, 0x2e86de, 0x1f9d55, 0xf2c14e, 0x8e44ad, 0xe67e22];
+let layoutFit = 1; // < 1 on narrow (portrait) screens so everything stays in view
+function slot(i) {
+  const row = i < 13 ? 0 : 1, n = row ? 14 : 13, k = row ? i - 13 : i;
+  const r = row ? 8.6 : 6.0, span = row ? 200 : 190;
+  const a = THREE.MathUtils.degToRad(-span / 2 + (span * k) / (n - 1));
+  if (layoutFit < 0.7) { // portrait: narrower and deeper so the high camera sees the rows
+    return new THREE.Vector3(r * Math.sin(a) * 0.46, 0, -r * Math.cos(a) * 1.15 - 1.6);
+  }
+  const rx = r * Math.min(1, layoutFit + (row ? 0 : 0.08));
+  return new THREE.Vector3(rx * Math.sin(a), 0, -r * Math.cos(a) - 1.2);
+}
+function makeSnowman(name, i) {
+  const g = new THREE.Group();
+  const body = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const coal = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 });
+  const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.52, 24, 18), body), 0, 0.46, 0);
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.37, 24, 18), body), 0, 1.08, 0);
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 24, 18), body), 0, 1.56, 0);
+  [-0.09, 0.09].forEach(x => add(new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), coal), x, 1.62, 0.24));
+  [0.92, 1.08, 1.24].forEach(y => add(new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), coal), 0, y, 0.36));
+  for (let k = -2; k <= 2; k++) add(new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 4), coal), k * 0.045, 1.45 + k * k * 0.008, 0.25);
+  const nose = add(new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.24, 10), new THREE.MeshStandardMaterial({ color: 0xff7f1f })), 0, 1.55, 0.36);
+  nose.rotation.x = Math.PI / 2;
+  const sc = scarfColors[i % scarfColors.length];
+  const scarf = add(new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.06, 8, 24), new THREE.MeshStandardMaterial({ color: sc, roughness: 0.8 })), 0, 1.34, 0);
+  scarf.rotation.x = Math.PI / 2;
+  const tail = add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.04), scarf.material), 0.14, 1.2, 0.27); tail.rotation.z = 0.25;
+  const hatMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5 });
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 24), hatMat), 0, 1.78, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.32, 24), hatMat), 0, 1.95, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.195, 0.06, 24), new THREE.MeshStandardMaterial({ color: sc })), 0, 1.83, 0);
+  const armMat = new THREE.MeshStandardMaterial({ color: 0x5b3a22 });
+  [-1, 1].forEach(s => { const arm = add(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.65, 6), armMat), s * 0.55, 1.18, 0); arm.rotation.z = s * -1.0; });
+  const label = makeLabel(name, { bg: 'rgba(10,20,50,0.72)', w: 560, h: 120, font: 'bold 52px Nunito, sans-serif' });
+  label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1); label.position.y = 2.6; g.add(label);
+  g.userData.label = label;
+  return g;
+}
+function spawnSnowman(tarot, { celebrate = false } = {}) {
+  const i = TAROT.indexOf(tarot);
+  if (i < 0 || snowmen.has(tarot)) return;
+  const g = makeSnowman(tarot, i);
+  g.position.copy(slot(i));
+  g.lookAt(camera.position.x, 0, camera.position.z);
+  g.scale.setScalar(0.001);
+  scene.add(g);
+  snowmen.set(tarot, { group: g, label: g.userData.label, born: performance.now() + (celebrate ? 300 : Math.random() * 900) });
+  if (celebrate) burst(g.position);
+  updateCount();
+}
+function updateCount() { document.querySelector('#snowCount span').textContent = `${snowmen.size} of ${TAROT.length}`; }
+
+// sparkle burst when a snowman arrives
+const bursts = [];
+function burst(at) {
+  const n = 120, geo = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), vel = [];
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = at.x; pos[i * 3 + 1] = 1; pos[i * 3 + 2] = at.z;
+    vel.push(new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 3.5 + 1, (Math.random() - 0.5) * 3));
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ size: 0.14, map: flake, color: 0xffe28a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const p = new THREE.Points(geo, mat); scene.add(p);
+  bursts.push({ p, vel, t: 0 });
+}
+
+function makeLabel(text, { bg, w, h, font }) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const draw = () => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = bg; roundRect(g, 4, 4, w - 8, h - 8, (h - 8) / 2); g.fill();
+    g.font = font; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let size = parseInt(font.match(/(\d+)px/)[1], 10);
+    while (g.measureText(text).width > w - 50 && size > 20) { size -= 2; g.font = font.replace(/\d+px/, size + 'px'); }
+    g.fillText(text, w / 2, h / 2 + 3);
+    tex.needsUpdate = true;
+  };
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  draw();
+  document.fonts?.ready.then(draw);
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/* =================================================================
+   Interaction: drag to spin, click the mailbox
+   ================================================================= */
+const AUTO_SPIN = 0.35; // rad/s
+let spinVel = AUTO_SPIN, dragging = false, lastX = 0, lastT = 0, hoverMail = false;
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function hitsMailbox(e) {
+  ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  return ray.intersectObject(mailbox, true).length > 0;
+}
+canvas.addEventListener('pointerdown', e => {
+  if (hitsMailbox(e)) { openMailbox(); return; }
+  dragging = true; lastX = e.clientX; lastT = performance.now();
+  canvas.setPointerCapture(e.pointerId); canvas.classList.add('dragging');
+});
+canvas.addEventListener('pointermove', e => {
+  if (dragging) {
+    const now = performance.now(), dx = e.clientX - lastX, dt = Math.max(1, now - lastT) / 1000;
+    tree.rotation.y += dx * 0.012;
+    spinVel = THREE.MathUtils.clamp((dx * 0.012) / dt, -12, 12);
+    lastX = e.clientX; lastT = now;
+  } else if (e.pointerType === 'mouse') {
+    hoverMail = hitsMailbox(e); canvas.classList.toggle('hover', hoverMail);
+  }
+});
+const endDrag = () => { if (!dragging) return; dragging = false; canvas.classList.remove('dragging'); if (performance.now() - lastT > 120) spinVel *= 0.2; };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+window.addEventListener('resize', layoutCamera);
+
+/* =================================================================
+   Animation loop
+   ================================================================= */
+const clock = new THREE.Clock();
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (!dragging) { spinVel += (AUTO_SPIN - spinVel) * Math.min(1, dt * 0.9); tree.rotation.y += spinVel * dt; }
+  bulbMats.forEach((m, i) => { m.emissiveIntensity = 0.9 + 1.1 * (0.5 + 0.5 * Math.sin(t * 2.2 + i * 1.7)); });
+  star.rotation.y = Math.sin(t * 0.8) * 0.4; star.position.y = treeTop + 0.3 + Math.sin(t * 1.6) * 0.04;
+  // snow
+  const wind = Math.sin(t * 0.25) * 0.35;
+  for (let i = 0; i < SNOW_N; i++) {
+    const j = i * 3;
+    snowPos[j + 1] -= snowSpd[i] * dt * (reduceMotion ? 0.4 : 1);
+    snowPos[j] += (Math.sin(t + snowPhase[i]) * 0.25 + wind) * dt;
+    if (snowPos[j + 1] < 0) { snowPos[j + 1] = 20; snowPos[j] = (Math.random() - 0.5) * 44; }
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+  // mailbox label bob + hover pulse
+  mailLabel.position.y = 2.45 + Math.sin(t * 2.4) * 0.08;
+  const ms = mailbox.userData.base * (hoverMail ? 1.06 : 1); mailbox.scale.lerp(new THREE.Vector3(ms, ms, ms), 0.15);
+  // snowmen pop-in
+  const now = performance.now();
+  snowmen.forEach(s => {
+    const k = THREE.MathUtils.clamp((now - s.born) / 900, 0, 1);
+    const e = k === 0 ? 0.001 : 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2); // easeOutBack
+    s.group.scale.setScalar(Math.max(0.001, e * 0.82));
+  });
+  // bursts
+  for (let b = bursts.length - 1; b >= 0; b--) {
+    const B = bursts[b]; B.t += dt; const arr = B.p.geometry.attributes.position.array;
+    B.vel.forEach((v, i) => { v.y -= 4 * dt; arr[i * 3] += v.x * dt; arr[i * 3 + 1] += v.y * dt; arr[i * 3 + 2] += v.z * dt; });
+    B.p.geometry.attributes.position.needsUpdate = true; B.p.material.opacity = 1 - B.t / 1.6;
+    if (B.t > 1.6) { scene.remove(B.p); B.p.geometry.dispose(); B.p.material.dispose(); bursts.splice(b, 1); }
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+layoutCamera();
+requestAnimationFrame(tick);
+if (demo) window.__xmas = { camera, mailbox, THREE };
+
+/* =================================================================
+   Mailbox UI
+   ================================================================= */
+const $ = s => document.querySelector(s);
+const modal = $('#modal'), loginCard = $('#loginCard'), letterCard = $('#letterCard'), adminCard = $('#adminCard');
+let session = null; // {name, pass}
+
+function show(card) {
+  modal.hidden = false;
+  [loginCard, letterCard, adminCard].forEach(c => { c.hidden = c !== card; });
+}
+function closeModal() { modal.hidden = true; }
+modal.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+
+function openMailbox() {
+  if (!connected && !demo) { toast('The mailbox isn\'t connected yet. Check back soon! ✉'); return; }
+  if (session) { reopen(); return; }
+  $('#loginError').textContent = '';
+  show(loginCard);
+  setTimeout(() => $('#user').focus(), 50);
+}
+async function reopen() {
+  try { await login(session.name, session.pass); } catch { session = null; openMailbox(); }
+}
+
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = $('#user').value.trim(), pass = $('#pass').value;
+  const btn = $('#loginBtn'); btn.disabled = true; $('#loginError').textContent = '';
+  try {
+    const ok = await login(name, pass);
+    if (!ok) $('#loginError').textContent = 'That name and password don\'t match. Check for typos.';
+  } catch (err) {
+    $('#loginError').textContent = err.message || 'Something went wrong. Please try again.';
+  } finally { btn.disabled = false; }
+});
+
+async function login(name, pass) {
+  const res = await rpc('open_letter', { p_name: name, p_pass: pass });
+  if (!res?.ok) return false;
+  session = { name, pass };
+  $('#pass').value = '';
+  if (res.admin) { await loadAdmin(); return true; }
+  const startsWithDear = /^\s*(dear|hi|hey|to)\b/i.test(res.letter || '');
+  $('#letterTitle').textContent = `To ${res.name},`;
+  $('#letterTitle').hidden = startsWithDear;
+  $('#letterBody').textContent = res.letter || '';
+  $('#signature').textContent = CONFIG.SIGNATURE;
+  $('#tarotName').textContent = res.tarot;
+  $('#confirmBtn').hidden = !!res.confirmed;
+  $('#confirmedMsg').hidden = !res.confirmed;
+  show(letterCard);
+  letterCard.scrollTop = 0;
+  return true;
+}
+
+$('#confirmBtn').addEventListener('click', async () => {
+  const btn = $('#confirmBtn'); btn.disabled = true;
+  try {
+    const res = await rpc('confirm_letter', { p_name: session.name, p_pass: session.pass });
+    if (res?.ok) {
+      closeModal();
+      spawnSnowman(res.tarot, { celebrate: true });
+      toast(`☃ ${res.tarot} has joined the snow!`);
+    }
+  } catch (err) { toast(err.message || 'Could not send your snowman. Try again.'); }
+  finally { btn.disabled = false; }
+});
+
+/* ---------- Admin ---------- */
+let report = null, filter = 'all';
+const fmt = iso => iso ? new Date(iso).toLocaleString('en-HK', { timeZone: 'Asia/Hong_Kong', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+async function loadAdmin() {
+  report = await rpc('admin_report', { p_name: session.name, p_pass: session.pass });
+  if (!report?.ok) throw new Error('Not allowed');
+  (Array.isArray(report.people) ? report.people : []).forEach(p => { if (p.confirmed_at) spawnSnowman(p.tarot); });
+  renderAdmin(); show(adminCard);
+}
+$('#refreshBtn').addEventListener('click', () => loadAdmin().catch(e => toast(e.message)));
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  filter = t.dataset.filter;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  renderAdmin();
+}));
+function renderAdmin() {
+  const people = report.people || [];
+  const opened = people.filter(p => p.views > 0).length, conf = people.filter(p => p.confirmed_at).length;
+  const views = people.reduce((s, p) => s + Number(p.views || 0), 0);
+  const stats = $('#adminStats'); stats.replaceChildren();
+  [[`${opened}/${people.length}`, 'Letters opened'], [`${people.length - opened}`, 'Not opened yet'], [`${conf}`, 'Snowmen sent'], [`${views}`, 'Total views']]
+    .forEach(([b, s]) => { const d = el('div', 'stat'); d.append(el('b', '', b), el('span', '', s)); stats.append(d); });
+
+  const table = $('#adminTable'); table.replaceChildren();
+  if (filter === 'log') {
+    table.append(row('th', ['When (HKT)', 'Who', 'IP address', 'Device']));
+    const log = report.log || [];
+    if (!log.length) table.append(row('td', ['No letters opened yet.', '', '', '']));
+    log.forEach(l => { const r = row('td', [fmt(l.viewed_at), l.name, l.ip || '—', l.user_agent || '—']); r.children[2].className = 'ips'; r.children[3].className = 'ua'; table.append(r); });
+    return;
+  }
+  table.append(row('th', ['Name', 'Snowman', 'Status', 'Views', 'First opened', 'Last opened', 'IP addresses', 'Confirmed']));
+  people.filter(p => filter === 'all' || (filter === 'opened' ? p.views > 0 : !(p.views > 0))).forEach(p => {
+    const r = row('td', [p.name, p.tarot, '', String(p.views || 0), fmt(p.first_viewed), fmt(p.last_viewed), (p.ips || []).join('\n') || '—', '']);
+    r.children[2].append(badge(p.views > 0 ? 'Opened' : 'Not opened', p.views > 0 ? 'yes' : 'no'));
+    r.children[6].className = 'ips'; r.children[6].style.whiteSpace = 'pre-line';
+    r.children[7].append(p.confirmed_at ? badge(fmt(p.confirmed_at), 'yes') : badge('Not yet', 'wait'));
+    table.append(r);
+  });
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function row(cell, vals) { const tr = document.createElement('tr'); vals.forEach(v => tr.append(el(cell, '', v))); return tr; }
+function badge(text, kind) { return el('span', `badge ${kind}`, text); }
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
+}
+
+/* =================================================================
+   Snowmen from the database (everyone sees them), refreshed every 30 s
+   ================================================================= */
+let firstLoad = true;
+async function syncSnowmen() {
+  if (!connected && !demo) return;
+  try {
+    const list = await rpc('confirmed_snowmen');
+    (list || []).forEach(t => spawnSnowman(t, { celebrate: !firstLoad }));
+    firstLoad = false;
+  } catch { /* offline — try again later */ }
+}
+syncSnowmen();
+setInterval(syncSnowmen, 30000);
+updateCount();
+
+/* =================================================================
+   Music: "Last Christmas" via the YouTube player (starts on first tap)
+   ================================================================= */
+const music = { player: null, ready: false, audio: null, on: false, pending: false };
+const musicBtn = $('#musicBtn');
+function setMusicUI() { musicBtn.querySelector('span').textContent = music.on ? 'Music on' : 'Music off'; musicBtn.style.opacity = music.on ? 1 : 0.85; }
+function useFallbackAudio() {
+  if (music.audio) return;
+  music.audio = new Audio(CONFIG.MUSIC_FILE); music.audio.loop = true; music.audio.volume = 0.55;
+  music.audio.addEventListener('error', () => { music.on = false; setMusicUI(); }, { once: true });
+  if (music.on) music.audio.play().catch(() => {});
+}
+function playMusic() {
+  music.on = true; setMusicUI();
+  if (music.audio) { music.audio.play().catch(() => {}); return; }
+  if (music.ready) { music.player.unMute(); music.player.setVolume(55); music.player.playVideo(); } else music.pending = true;
+}
+function pauseMusic() {
+  music.on = false; setMusicUI();
+  music.audio?.pause();
+  if (music.ready && !music.audio) music.player.pauseVideo();
+}
+window.onYouTubeIframeAPIReady = () => {
+  music.player = new YT.Player('yt-player', {
+    width: 200, height: 113, videoId: CONFIG.YOUTUBE_VIDEO_ID,
+    playerVars: { autoplay: 0, controls: 0, loop: 1, playlist: CONFIG.YOUTUBE_VIDEO_ID, playsinline: 1, rel: 0, modestbranding: 1 },
+    events: {
+      onReady: () => { music.ready = true; if (music.pending) playMusic(); },
+      onError: () => useFallbackAudio(),
+    },
+  });
+};
+if (CONFIG.YOUTUBE_VIDEO_ID) {
+  const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.onerror = useFallbackAudio; document.head.append(s);
+} else useFallbackAudio();
+
+musicBtn.addEventListener('click', e => { e.stopPropagation(); music.on ? pauseMusic() : playMusic(); hideHint(); });
+function hideHint() { $('#tapHint').classList.add('gone'); }
+function firstGesture(e) {
+  if (e.target === musicBtn || musicBtn.contains(e.target)) return;
+  window.removeEventListener('pointerdown', firstGesture, true);
+  window.removeEventListener('keydown', firstGesture, true);
+  hideHint(); playMusic();
+}
+window.addEventListener('pointerdown', firstGesture, true);
+window.addEventListener('keydown', firstGesture, true);
+setMusicUI();

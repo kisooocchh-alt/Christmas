@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Christmas</title>
+  <meta name="description" content="A snowy Christmas tree and a mailbox with a letter for you.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Nunito:wght@400;600;800&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="scene" aria-label="A spinning Christmas tree in the snow with a mailbox beside it"></canvas>
+
+  <header class="title">
+    <h1>Merry Christmas</h1>
+    <p>Click the <strong>mailbox</strong> to read your letter · drag to spin the tree</p>
+  </header>
+
+  <div class="hud">
+    <div id="snowCount" class="pill">☃ <span>0</span> snowmen in the snow</div>
+    <button id="musicBtn" class="pill btn" aria-label="Toggle music">♪ <span>Music off</span></button>
+  </div>
+  <div id="tapHint" class="tap-hint">Tap anywhere to start the music ♪</div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="yt-wrap" aria-hidden="true"><div id="yt-player"></div></div>
+
+  <!-- Mailbox / login -->
+  <div id="modal" class="modal" hidden>
+    <div class="backdrop" data-close></div>
+
+    <section id="loginCard" class="card login" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+      <button class="x" data-close aria-label="Close">×</button>
+      <div class="stamp">✉</div>
+      <h2 id="loginTitle">You've got mail</h2>
+      <p class="muted">Enter the name and password Kinson gave you.</p>
+      <form id="loginForm" autocomplete="off">
+        <label>Name <input id="user" name="user" required autocapitalize="words" spellcheck="false"></label>
+        <label>Password <input id="pass" name="pass" type="password" required></label>
+        <p id="loginError" class="error" role="alert"></p>
+        <button id="loginBtn" class="primary" type="submit">Open my letter</button>
+      </form>
+    </section>
+
+    <section id="letterCard" class="card letter" role="dialog" aria-modal="true" aria-labelledby="letterTitle" hidden>
+      <button class="x" data-close aria-label="Close">×</button>
+      <div class="paper">
+        <p id="letterTitle" class="to"></p>
+        <div id="letterBody" class="body"></div>
+        <p class="sign">— <span id="signature"></span></p>
+      </div>
+      <div class="tarot">
+        <span class="label">Your snowman</span>
+        <strong id="tarotName"></strong>
+      </div>
+      <button id="confirmBtn" class="primary">I've read it, send my snowman out ☃</button>
+      <p id="confirmedMsg" class="muted center" hidden>Your snowman is already standing in the snow. ❄</p>
+    </section>
+
+    <section id="adminCard" class="card admin" role="dialog" aria-modal="true" aria-labelledby="adminTitle" hidden>
+      <button class="x" data-close aria-label="Close">×</button>
+      <h2 id="adminTitle">Mailbox report</h2>
+      <div class="stats" id="adminStats"></div>
+      <div class="toolbar">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-filter="all">All</button>
+          <button class="tab" data-filter="opened">Opened</button>
+          <button class="tab" data-filter="unopened">Not opened</button>
+          <button class="tab" data-filter="log">Activity log</button>
+        </div>
+        <button id="refreshBtn" class="ghost">↻ Refresh</button>
+      </div>
+      <div class="table-wrap"><table id="adminTable"></table></div>
+    </section>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
