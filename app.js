@@ -124,9 +124,9 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = makeSkyTexture();
-scene.fog = new THREE.Fog(0x14224a, 16, 40);
+scene.fog = new THREE.FogExp2(0x101c3d, 0.024);
 
-const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 120);
+const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 140);
 const LOOK = new THREE.Vector3(0, 2.6, 0);
 function layoutCamera() {
   const w = window.innerWidth, h = window.innerHeight, a = w / h;
@@ -153,51 +153,294 @@ function layoutCamera() {
 const labelK = () => (layoutFit < 0.7 ? 0.62 : 1);
 
 function makeSkyTexture() {
-  const c = document.createElement('canvas'); c.width = 2; c.height = 512;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
   const g = c.getContext('2d');
   const grd = g.createLinearGradient(0, 0, 0, 512);
-  grd.addColorStop(0, '#050a1f'); grd.addColorStop(0.55, '#12224f'); grd.addColorStop(1, '#2a3d74');
-  g.fillStyle = grd; g.fillRect(0, 0, 2, 512);
+  grd.addColorStop(0, '#030714');
+  grd.addColorStop(0.38, '#0a1533');
+  grd.addColorStop(0.72, '#162752');
+  grd.addColorStop(1, '#263a6c');
+  g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
+
+  // Subtle aurora veil across upper sky
+  const aur = g.createRadialGradient(340, 125, 10, 340, 125, 220);
+  aur.addColorStop(0, 'rgba(92, 230, 195, 0.14)');
+  aur.addColorStop(0.45, 'rgba(90, 155, 255, 0.08)');
+  aur.addColorStop(1, 'rgba(10, 20, 50, 0)');
+  g.fillStyle = aur; g.fillRect(0, 0, 512, 320);
+
+  // Crisp starry night sky
+  const r = mulberry32(909);
+  for (let i = 0; i < 320; i++) {
+    const x = r() * 512, y = r() * 320;
+    const sz = r() < 0.12 ? 2.1 : 1.1;
+    const a = 0.25 + r() * 0.7;
+    g.fillStyle = r() < 0.2 ? `rgba(210,232,255,${a})` : `rgba(255,250,235,${a})`;
+    g.beginPath(); g.arc(x, y, sz * 0.6, 0, Math.PI * 2); g.fill();
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+// Soft radial light texture (shared by moon, lanterns, tree lights & sparkles)
+const softGlowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.28, 'rgba(255,246,220,0.82)');
+  grd.addColorStop(0.6, 'rgba(210,230,255,0.22)');
+  grd.addColorStop(1, 'rgba(210,230,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+// Glowing full moon in the winter sky
+{
+  const moonGroup = new THREE.Group();
+  moonGroup.position.set(-16, 15.5, -36);
+  const moonDisc = new THREE.Mesh(
+    new THREE.SphereGeometry(2.1, 24, 18),
+    new THREE.MeshBasicMaterial({ color: 0xf7f9ff, fog: false })
+  );
+  moonGroup.add(moonDisc);
+  const moonHalo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: softGlowTex, color: 0xb9d6ff, transparent: true, opacity: 0.65,
+    depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  }));
+  moonHalo.scale.setScalar(13);
+  moonGroup.add(moonHalo);
+  scene.add(moonGroup);
+}
+
 // ---------- Lights ----------
-scene.add(new THREE.HemisphereLight(0xa9c1ff, 0x30284a, 0.85));
-const moon = new THREE.DirectionalLight(0xd6e4ff, 1.25);
-moon.position.set(-7, 14, 8);
+scene.add(new THREE.HemisphereLight(0x9bb8f5, 0x22263d, 0.78));
+const moon = new THREE.DirectionalLight(0xcfe0ff, 1.35);
+moon.position.set(-9, 15, 7);
 moon.castShadow = true;
 moon.shadow.mapSize.set(2048, 2048);
-Object.assign(moon.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 45 });
-moon.shadow.bias = -0.0005;
+Object.assign(moon.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 48 });
+moon.shadow.bias = -0.0004;
 scene.add(moon);
-const warm = new THREE.PointLight(0xffb070, 40, 16, 2);
-warm.position.set(0.5, 2.4, 3.4);
+const warm = new THREE.PointLight(0xffb574, 34, 16, 2);
+warm.position.set(0.5, 2.5, 3.6);
 scene.add(warm);
 
-// ---------- Ground & snow mounds ----------
-const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6ff, roughness: 0.95 });
-const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 72), snowMat);
-ground.rotation.x = -Math.PI / 2;
-ground.receiveShadow = true;
-scene.add(ground);
-[[-4.5, -3, 1.6], [5, -4, 2], [-8, 1, 1.4], [8.5, 0, 1.2], [-2.5, -7, 2.4], [3, -9, 2.6], [-10, -6, 3], [11, -7, 2.6]]
-  .forEach(([x, z, r]) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 12), snowMat);
-    m.scale.y = 0.28; m.position.set(x, 0, z); m.receiveShadow = true; scene.add(m);
-  });
+// ---------- Realistic sparkling snow ground & rolling drifts ----------
+const snowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#edf3ff'; g.fillRect(0, 0, 256, 256);
+  const r = mulberry32(313);
+  for (let i = 0; i < 2400; i++) {
+    const x = r() * 256, y = r() * 256, sz = 1 + r() * 2.5;
+    const v = r();
+    g.fillStyle = v > 0.85 ? 'rgba(255,255,255,0.9)' : v > 0.4 ? 'rgba(218,230,252,0.35)' : 'rgba(188,205,235,0.28)';
+    g.fillRect(x, y, sz, sz);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(18, 18); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
 
-// Little pine forest in the distance
-const pineMat = new THREE.MeshStandardMaterial({ color: 0x163f2c, roughness: 0.9 });
-for (let i = 0; i < 26; i++) {
-  const a = (i / 26) * Math.PI * 1.3 - Math.PI * 0.65 + Math.PI;
-  const r = 17 + (i % 4) * 2.2;
-  const h = 3 + ((i * 7) % 5) * 0.7;
-  const pine = new THREE.Mesh(new THREE.ConeGeometry(h * 0.33, h, 10), pineMat);
-  pine.position.set(Math.sin(a) * r, h / 2, -Math.abs(Math.cos(a) * r) - 4);
-  scene.add(pine);
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.14, h * 0.32, 10), snowMat);
-  cap.position.set(pine.position.x, h * 0.86, pine.position.z);
-  scene.add(cap);
+const snowMat = new THREE.MeshStandardMaterial({
+  color: 0xf1f6ff, map: snowTex, bumpMap: snowTex, bumpScale: 0.04, roughness: 0.88, metalness: 0.04,
+});
+
+// Sculpted snowy terrain: flat in the walkable clearing (r <= 7.2), softly rolling snowdrifts outside
+{
+  const gGeo = new THREE.PlaneGeometry(110, 110, 88, 88);
+  gGeo.rotateX(-Math.PI / 2);
+  const pos = gGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const d = Math.hypot(x, z);
+    const blend = THREE.MathUtils.smoothstep(d, 7.2, 16.5);
+    const hill =
+      (Math.sin(x * 0.14 + 0.5) * Math.cos(z * 0.12 - 0.3) * 1.15 +
+       Math.sin(x * 0.31 - z * 0.24) * 0.38 +
+       0.45) * blend;
+    pos.setY(i, Math.max(0, hill));
+  }
+  gGeo.computeVertexNormals();
+  const ground = new THREE.Mesh(gGeo, snowMat);
+  ground.receiveShadow = true;
+  scene.add(ground);
+}
+
+// Distant snow-capped mountain range along the night horizon
+{
+  const mtnMat = new THREE.MeshStandardMaterial({ color: 0x1b294a, roughness: 0.96, metalness: 0.02 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x8ea8d4, roughness: 0.9 });
+  const mRand = mulberry32(555);
+  for (let i = 0; i < 16; i++) {
+    const a = -Math.PI * 0.46 + (i / 15) * Math.PI * 0.92;
+    const dist = 42 + (i % 3) * 5;
+    const h = 11 + mRand() * 11;
+    const r = h * (0.85 + mRand() * 0.35);
+    const x = Math.sin(a) * dist, z = -Math.cos(a) * dist - 4;
+    const mtn = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mtnMat);
+    mtn.position.set(x, h * 0.42, z); mtn.rotation.y = mRand() * Math.PI;
+    scene.add(mtn);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.38, h * 0.36, 7), capMat);
+    cap.position.set(x, h * 0.74, z); cap.rotation.y = mtn.rotation.y;
+    scene.add(cap);
+  }
+}
+
+// Realistic multi-tiered snowy pine forest (InstancedMesh for smooth 60fps)
+{
+  const fRand = mulberry32(808);
+  const spots = [];
+  for (let i = 0; i < 46; i++) {
+    const a = (i / 46) * Math.PI * 1.48 - Math.PI * 0.74;
+    const r = 13.5 + (i % 5) * 2.6 + fRand() * 1.8;
+    const x = Math.sin(a) * r;
+    const z = -Math.cos(a) * r - 1.5;
+    if (z > 3.5) continue;
+    // Leave clear sightline for the cozy cabin at (-11.5, -11.5)
+    if (Math.hypot(x + 11.5, z + 11.5) < 4.0) continue;
+    const scale = 0.75 + fRand() * 0.95;
+    spots.push({ x, z, scale, rot: fRand() * Math.PI * 2 });
+  }
+  const fTrunkGeo = new THREE.CylinderGeometry(0.11, 0.18, 1.0, 7);
+  const fTrunkMat = new THREE.MeshStandardMaterial({ color: 0x2e1c10, roughness: 0.95 });
+  const fConeGeo = new THREE.ConeGeometry(1.0, 2.0, 9);
+  const fConeMat = new THREE.MeshStandardMaterial({ color: 0x123624, roughness: 0.92 });
+  const fCapGeo = new THREE.ConeGeometry(0.62, 0.9, 9);
+  const fCapMat = new THREE.MeshStandardMaterial({ color: 0xdbe7fa, roughness: 0.92 });
+
+  const trunks = new THREE.InstancedMesh(fTrunkGeo, fTrunkMat, spots.length);
+  const tiers = new THREE.InstancedMesh(fConeGeo, fConeMat, spots.length * 3);
+  const caps = new THREE.InstancedMesh(fCapGeo, fCapMat, spots.length);
+  const d = new THREE.Object3D();
+
+  spots.forEach((p, idx) => {
+    const s = p.scale;
+    d.position.set(p.x, 0.5 * s, p.z); d.rotation.set(0, p.rot, 0); d.scale.set(s, s, s);
+    d.updateMatrix(); trunks.setMatrixAt(idx, d.matrix);
+    for (let t = 0; t < 3; t++) {
+      const tr = (1.15 - t * 0.28) * s, th = (1.25 - t * 0.12) * s;
+      d.position.set(p.x, (1.45 + t * 1.15) * s, p.z);
+      d.rotation.set(0, p.rot + t * 0.7, 0); d.scale.set(tr, th, tr);
+      d.updateMatrix(); tiers.setMatrixAt(idx * 3 + t, d.matrix);
+    }
+    d.position.set(p.x, 4.45 * s, p.z); d.rotation.set(0, p.rot, 0); d.scale.set(s, s, s);
+    d.updateMatrix(); caps.setMatrixAt(idx, d.matrix);
+  });
+  scene.add(trunks, tiers, caps);
+}
+
+// Cozy glowing winter cabin nestled in the left pine woods
+const chimneySmoke = [];
+{
+  const cabin = new THREE.Group();
+  cabin.position.set(-11.5, 0.2, -11.5);
+  cabin.rotation.y = 0.58;
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x563520, roughness: 0.9 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xeaf2ff, roughness: 0.9 });
+  const winMat = new THREE.MeshStandardMaterial({ color: 0xffd78a, emissive: 0xffaa33, emissiveIntensity: 2.2, roughness: 0.2 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.9, 2.5), wallMat);
+  body.position.y = 0.95; body.castShadow = true; body.receiveShadow = true; cabin.add(body);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.55, 1.45, 4), roofMat);
+  roof.rotation.y = Math.PI / 4; roof.scale.set(1.08, 1, 0.88); roof.position.y = 2.55; cabin.add(roof);
+  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.2, 0.42), new THREE.MeshStandardMaterial({ color: 0x6b3a2e, roughness: 0.9 }));
+  chimney.position.set(0.8, 2.7, -0.3); cabin.add(chimney);
+
+  // Warm glowing cabin windows
+  [[-0.85, 1.0, 1.27], [0.85, 1.0, 1.27], [1.62, 1.0, 0]].forEach(([wx, wy, wz], idx) => {
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 0.65), winMat);
+    w.position.set(wx, wy, wz);
+    if (idx === 2) w.rotation.y = Math.PI / 2;
+    cabin.add(w);
+  });
+  const cabinLight = new THREE.PointLight(0xffb454, 14, 11, 2);
+  cabinLight.position.set(0, 1.3, 2.4);
+  cabin.add(cabinLight);
+  scene.add(cabin);
+
+  // Gentle chimney smoke puffs
+  const smokeMat = new THREE.SpriteMaterial({ map: softGlowTex, color: 0xcbd8f0, transparent: true, opacity: 0.22, depthWrite: false });
+  const chimWorld = new THREE.Vector3(0.8, 3.35, -0.3).applyAxisAngle(new THREE.Vector3(0, 1, 0), cabin.rotation.y).add(cabin.position);
+  for (let i = 0; i < 6; i++) {
+    const sp = new THREE.Sprite(smokeMat.clone());
+    sp.position.copy(chimWorld);
+    scene.add(sp);
+    chimneySmoke.push({ sprite: sp, origin: chimWorld.clone(), phase: i / 6 });
+  }
+}
+
+// Two vintage wrought-iron Victorian streetlamps framing the clearing
+const lampLights = [];
+[[-6.9, -2.0], [6.8, -1.8]].forEach(([lx, lz], idx) => {
+  const lamp = new THREE.Group();
+  lamp.position.set(lx, 0, lz);
+  const iron = new THREE.MeshStandardMaterial({ color: 0x1a202c, metalness: 0.7, roughness: 0.45 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.45, 10), iron);
+  base.position.y = 0.225; lamp.add(base);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 3.3, 10), iron);
+  pole.position.y = 1.9; pole.castShadow = true; lamp.add(pole);
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.14, 0.46, 6),
+    new THREE.MeshStandardMaterial({ color: 0xfff0c2, emissive: 0xffb84d, emissiveIntensity: 2.5, roughness: 0.15 })
+  );
+  glass.position.y = 3.72; lamp.add(glass);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.25, 6), iron);
+  cap.position.y = 4.08; lamp.add(cap);
+  const snowCap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.14, 6), snowMat);
+  snowCap.position.y = 4.18; lamp.add(snowCap);
+
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: softGlowTex, color: 0xffcf7a, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  halo.position.y = 3.72; halo.scale.setScalar(2.4); lamp.add(halo);
+
+  const pl = new THREE.PointLight(0xffc36b, 16, 12, 2);
+  pl.position.set(0, 3.6, 0); lamp.add(pl);
+  lampLights.push({ light: pl, halo, phase: idx * 2.4 });
+  scene.add(lamp);
+});
+
+// Rustic snow-capped wooden fence curving behind the clearing with warm string lights
+{
+  const fenceGroup = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b311e, roughness: 0.92 });
+  const posts = [];
+  const NPOST = 11;
+  for (let i = 0; i < NPOST; i++) {
+    const a = -0.78 + (i / (NPOST - 1)) * 1.56;
+    const r = 9.0;
+    const x = Math.sin(a) * r, z = -Math.cos(a) * r + 0.6;
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 1.15, 8), woodMat);
+    p.position.set(x, 0.575, z); p.castShadow = true; fenceGroup.add(p);
+    const sc = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), snowMat);
+    sc.scale.y = 0.45; sc.position.set(x, 1.17, z); fenceGroup.add(sc);
+    posts.push(new THREE.Vector3(x, 0.95, z));
+  }
+  const fBulbMat = new THREE.MeshStandardMaterial({ color: 0xffe4a0, emissive: 0xffc45c, emissiveIntensity: 2.0 });
+  const fBulbGeo = new THREE.SphereGeometry(0.045, 6, 5);
+  for (let i = 0; i < posts.length - 1; i++) {
+    const a = posts[i], b = posts[i + 1];
+    const mid = a.clone().lerp(b, 0.5);
+    const len = a.distanceTo(b);
+    [0.82, 0.44].forEach(ry => {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 6), woodMat);
+      rail.position.set(mid.x, ry, mid.z);
+      rail.rotation.z = Math.PI / 2;
+      rail.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+      fenceGroup.add(rail);
+    });
+    // Draped warm fairy lights between fence posts
+    for (let k = 1; k <= 3; k++) {
+      const u = k / 4;
+      const pt = a.clone().lerp(b, u);
+      pt.y = 0.96 - Math.sin(u * Math.PI) * 0.22;
+      const fb = new THREE.Mesh(fBulbGeo, fBulbMat);
+      fb.position.copy(pt);
+      fenceGroup.add(fb);
+    }
+  }
+  scene.add(fenceGroup);
 }
 
 // ---------- Christmas tree (realistic layered evergreen) ----------
@@ -896,6 +1139,24 @@ function tick() {
   }
   sparkleGeo.attributes.position.needsUpdate = true;
   sparkleMat.opacity = 0.72 + 0.22 * Math.sin(t * 3.1);
+  // Warm streetlamp lantern flicker
+  lampLights.forEach(L => {
+    const f = 1 + 0.08 * Math.sin(t * 5.2 + L.phase) + 0.04 * Math.sin(t * 11.7 + L.phase);
+    L.light.intensity = 16 * f;
+    L.halo.material.opacity = 0.68 * f;
+  });
+  // Rising winter cabin chimney smoke
+  chimneySmoke.forEach(cs => {
+    const p = (t * 0.14 + cs.phase) % 1;
+    cs.sprite.position.set(
+      cs.origin.x + Math.sin(t * 0.6 + cs.phase * 6) * 0.35 + p * 0.9,
+      cs.origin.y + p * 3.4,
+      cs.origin.z + Math.cos(t * 0.5 + cs.phase * 4) * 0.25
+    );
+    const sz = 0.55 + p * 1.9;
+    cs.sprite.scale.setScalar(sz);
+    cs.sprite.material.opacity = Math.sin(p * Math.PI) * 0.24;
+  });
   // snow
   const wind = Math.sin(t * 0.25) * 0.35;
   for (let i = 0; i < SNOW_N; i++) {
