@@ -114,13 +114,24 @@ function demoRpc(fn, a) {
    Three.js scene
    ================================================================= */
 const canvas = document.getElementById('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const minSide = Math.min(window.innerWidth, window.innerHeight);
+const isPhone = isTouch && minSide < 600;
+const lowPower = isPhone || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory && navigator.deviceMemory <= 4);
+
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: !isPhone,
+  powerPreference: lowPower ? 'default' : 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); }, false);
+canvas.addEventListener('webglcontextrestored', () => { layoutCamera(); }, false);
 
 const scene = new THREE.Scene();
 scene.background = makeSkyTexture();
@@ -129,28 +140,52 @@ scene.fog = new THREE.FogExp2(0x101c3d, 0.024);
 const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 140);
 const LOOK = new THREE.Vector3(0, 2.6, 0);
 function layoutCamera() {
-  const w = window.innerWidth, h = window.innerHeight, a = w / h;
+  const vw = window.visualViewport?.width || window.innerWidth;
+  const vh = window.visualViewport?.height || window.innerHeight;
+  const w = Math.max(1, Math.round(vw)), h = Math.max(1, Math.round(vh)), a = w / h;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.5 : 2));
   renderer.setSize(w, h, false);
   camera.aspect = a;
-  const portrait = a < 0.9;
-  const dist = portrait ? 15.5 : a < 1.25 ? 16 : 14;
-  const camY = portrait ? 9.5 : 4.6 + (dist - 14) * 0.2;
-  LOOK.set(0, portrait ? 1.2 : 2.6, portrait ? -2 : 0);
+
+  let fov, dist, camY, lookY, lookZ;
+  if (a < 0.72) {
+    // iPhone / Android portrait
+    fov = 52; dist = 16.0; camY = 8.4; lookY = 1.5; lookZ = -1.6;
+  } else if (a < 1.05) {
+    // iPad portrait / square tablet
+    fov = 50; dist = 15.2; camY = 6.2; lookY = 2.0; lookZ = -0.8;
+  } else if (a < 1.45) {
+    // iPad landscape / 13" laptop / MacBook
+    fov = 48; dist = 14.8; camY = 4.9; lookY = 2.5; lookZ = 0;
+  } else {
+    // Wide laptop / desktop / ultrawide
+    fov = 46; dist = 13.8; camY = 4.5; lookY = 2.6; lookZ = 0;
+  }
+  camera.fov = fov;
+  LOOK.set(0, lookY, lookZ);
   camera.position.set(0, camY, dist + LOOK.z);
   camera.lookAt(LOOK);
   camera.updateProjectionMatrix();
+
   const halfW = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * a;
   layoutFit = THREE.MathUtils.clamp((halfW - 1) / 8.6, 0.42, 1);
-  mailbox.position.x = layoutFit < 0.7 ? 1.75 : 3.9;
-  mailbox.rotation.y = layoutFit < 0.7 ? -0.2 : -0.45;
-  mailbox.position.z = layoutFit < 0.7 ? 3.6 : 1.6;
+  if (a < 0.72) {
+    mailbox.position.set(1.65, 0, 3.3);
+    mailbox.rotation.y = -0.22;
+  } else if (a < 1.05) {
+    mailbox.position.set(2.85, 0, 2.4);
+    mailbox.rotation.y = -0.32;
+  } else {
+    mailbox.position.set(layoutFit < 0.85 ? 3.5 : 3.95, 0, 1.65);
+    mailbox.rotation.y = -0.45;
+  }
   snowmen.forEach(s => {
     clampSnowmanPos(s.group.position);
     clampSnowmanPos(s.target);
     s.label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1);
   });
 }
-const labelK = () => (layoutFit < 0.7 ? 0.62 : 1);
+const labelK = () => (layoutFit < 0.7 ? 0.68 : layoutFit < 0.9 ? 0.85 : 1);
 
 function makeSkyTexture() {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
@@ -217,7 +252,7 @@ scene.add(new THREE.HemisphereLight(0x9bb8f5, 0x22263d, 0.78));
 const moon = new THREE.DirectionalLight(0xcfe0ff, 1.35);
 moon.position.set(-9, 15, 7);
 moon.castShadow = true;
-moon.shadow.mapSize.set(2048, 2048);
+moon.shadow.mapSize.set(lowPower ? 1024 : 2048, lowPower ? 1024 : 2048);
 Object.assign(moon.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 48 });
 moon.shadow.bias = -0.0004;
 scene.add(moon);
@@ -248,7 +283,8 @@ const snowMat = new THREE.MeshStandardMaterial({
 
 // Sculpted snowy terrain: flat in the walkable clearing (r <= 7.2), softly rolling snowdrifts outside
 {
-  const gGeo = new THREE.PlaneGeometry(110, 110, 88, 88);
+  const segs = lowPower ? 52 : 88;
+  const gGeo = new THREE.PlaneGeometry(110, 110, segs, segs);
   gGeo.rotateX(-Math.PI / 2);
   const pos = gGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -745,11 +781,13 @@ for (let k = 0; k < NB; k++) {
 }
 
 // Dynamic colored holiday lights orbiting & pulsing around the tree
-const treeLights = [
-  { light: new THREE.PointLight(0xffcf66, 10, 9, 2), r: 2.6, y: 2.2, speed: 0.55, phase: 0, base: 10 },
-  { light: new THREE.PointLight(0xff6b7a, 8, 8, 2), r: 2.2, y: 3.6, speed: -0.45, phase: 2.1, base: 8 },
-  { light: new THREE.PointLight(0x88d4ff, 7, 8, 2), r: 1.7, y: 4.8, speed: 0.65, phase: 4.2, base: 7 },
-];
+const treeLights = (lowPower
+  ? [{ light: new THREE.PointLight(0xffcf66, 12, 10, 2), r: 2.5, y: 2.8, speed: 0.55, phase: 0, base: 12 }]
+  : [
+      { light: new THREE.PointLight(0xffcf66, 10, 9, 2), r: 2.6, y: 2.2, speed: 0.55, phase: 0, base: 10 },
+      { light: new THREE.PointLight(0xff6b7a, 8, 8, 2), r: 2.2, y: 3.6, speed: -0.45, phase: 2.1, base: 8 },
+      { light: new THREE.PointLight(0x88d4ff, 7, 8, 2), r: 1.7, y: 4.8, speed: 0.65, phase: 4.2, base: 7 },
+    ]);
 treeLights.forEach(tl => scene.add(tl.light));
 const baseGlow = new THREE.PointLight(0xffc978, 12, 8, 2);
 baseGlow.position.set(0, 0.7, 0.6);
@@ -782,7 +820,7 @@ const star = (() => {
 })();
 
 // Dynamic swirling golden magic sparkles rising around the tree
-const SPARKLE_N = 65;
+const SPARKLE_N = lowPower ? 40 : 65;
 const sparkleGeo = new THREE.BufferGeometry();
 const sparklePos = new Float32Array(SPARKLE_N * 3);
 const sparkleData = Array.from({ length: SPARKLE_N }, (_, i) => ({
@@ -862,7 +900,7 @@ mailLabel.position.set(0, 2.45, 0);
 mailbox.add(mailLabel);
 
 // ---------- Falling snow ----------
-const SNOW_N = window.innerWidth < 700 ? 1800 : 3200;
+const SNOW_N = isPhone ? 1200 : lowPower ? 2000 : 3000;
 const snowGeo = new THREE.BufferGeometry();
 const snowPos = new Float32Array(SNOW_N * 3), snowSpd = new Float32Array(SNOW_N), snowPhase = new Float32Array(SNOW_N);
 for (let i = 0; i < SNOW_N; i++) {
@@ -1083,6 +1121,8 @@ const endDrag = () => { if (!dragging) return; dragging = false; canvas.classLis
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 window.addEventListener('resize', layoutCamera);
+window.addEventListener('orientationchange', () => setTimeout(layoutCamera, 120));
+window.visualViewport?.addEventListener('resize', layoutCamera);
 
 /* =================================================================
    Animation loop
@@ -1250,10 +1290,14 @@ function tick() {
     if (B.t > 1.6) { scene.remove(B.p); B.p.geometry.dispose(); B.p.material.dispose(); bursts.splice(b, 1); }
   }
   renderer.render(scene, camera);
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
 }
+let rafId = 0;
+function startLoop() { if (!rafId) { clock.getDelta(); rafId = requestAnimationFrame(tick); } }
+function stopLoop() { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
+document.addEventListener('visibilitychange', () => { document.hidden ? stopLoop() : startLoop(); });
 layoutCamera();
-requestAnimationFrame(tick);
+startLoop();
 if (demo) window.__xmas = { camera, mailbox, THREE };
 
 /* =================================================================
