@@ -200,32 +200,149 @@ for (let i = 0; i < 26; i++) {
   scene.add(cap);
 }
 
-// ---------- Christmas tree ----------
+// ---------- Christmas tree (realistic layered evergreen) ----------
 const tree = new THREE.Group();
 scene.add(tree);
 
-const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 1.3, 16),
-  new THREE.MeshStandardMaterial({ color: 0x5b3a22, roughness: 0.9 }));
-trunk.position.y = 0.65; trunk.castShadow = true; tree.add(trunk);
+// Procedural pine bark texture
+const barkTex = (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3d2514'; g.fillRect(0, 0, 128, 128);
+  const r = mulberry32(101);
+  for (let i = 0; i < 240; i++) {
+    const x = r() * 128, y = r() * 128, w = 2 + r() * 5, h = 14 + r() * 34;
+    g.fillStyle = r() > 0.45 ? 'rgba(26,14,7,0.55)' : 'rgba(96,62,36,0.45)';
+    g.fillRect(x, y, w, h);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
 
+// Procedural pine needle foliage texture
+const pineTex = (() => {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#123d23'; g.fillRect(0, 0, 256, 256);
+  const r = mulberry32(404);
+  const palette = ['#0d301b', '#144728', '#1b5c34', '#226f3e', '#2a7d47', '#164d2c'];
+  for (let i = 0; i < 1400; i++) {
+    const x = r() * 256, y = r() * 256, len = 6 + r() * 14, ang = Math.PI * 0.5 + (r() - 0.5) * 1.1;
+    g.strokeStyle = palette[Math.floor(r() * palette.length)];
+    g.lineWidth = 1 + r() * 1.8;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); g.stroke();
+  }
+  // Subtle frosty needle tips
+  for (let i = 0; i < 160; i++) {
+    g.fillStyle = 'rgba(225,240,255,0.22)';
+    g.fillRect(r() * 256, r() * 256, 2 + r() * 3, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 3); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+
+const trunk = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.24, 0.42, 1.35, 20),
+  new THREE.MeshStandardMaterial({ map: barkTex, bumpMap: barkTex, bumpScale: 0.05, roughness: 0.94 })
+);
+trunk.position.y = 0.675; trunk.castShadow = true; trunk.receiveShadow = true; tree.add(trunk);
+
+// 8 overlapping sculpted evergreen bough tiers
 const layers = [];
-const greens = [0x1b5e34, 0x1f6b3a, 0x22753f, 0x267f45, 0x2a8a4b];
-for (let i = 0; i < 5; i++) {
-  const r = 2.15 - i * 0.39, h = 1.75 - i * 0.12, base = 1.05 + i * 0.86;
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 48, 1),
-    new THREE.MeshStandardMaterial({ color: greens[i], roughness: 0.75 }));
+const TIER_N = 8;
+const tierColors = [0x144527, 0x174d2c, 0x1a5631, 0x1d5f36, 0x20683b, 0x247140, 0x287a46, 0x2d844c];
+for (let i = 0; i < TIER_N; i++) {
+  const u = i / (TIER_N - 1);
+  const r = 2.25 * (1 - u * 0.77);
+  const h = 1.55 - u * 0.52;
+  const base = 0.94 + i * 0.57;
+  const geo = new THREE.ConeGeometry(r, h, 56, 6, false);
+  const pos = geo.attributes.position;
+  const lobes = 9 + (i % 3) * 2;
+  const phase = i * 1.37;
+  for (let vi = 0; vi < pos.count; vi++) {
+    let x = pos.getX(vi), y = pos.getY(vi), z = pos.getZ(vi);
+    const rad = Math.hypot(x, z);
+    if (rad > 0.01) {
+      const yNorm = THREE.MathUtils.clamp((y + h / 2) / h, 0, 1); // 0 bottom, 1 top
+      const edge = Math.pow(1 - yNorm, 1.3);
+      const ang = Math.atan2(z, x);
+      const scallop = Math.sin(ang * lobes + phase) * 0.13 + Math.sin(ang * (lobes * 2 + 1) - phase * 1.7) * 0.045;
+      const radialScale = 1 + scallop * edge;
+      x *= radialScale;
+      z *= radialScale;
+      // Organic drooping bough tips
+      y -= (0.14 * edge) * (0.55 + 0.45 * Math.sin(ang * lobes + phase));
+      pos.setXYZ(vi, x, y, z);
+    }
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: tierColors[i], map: pineTex, bumpMap: pineTex, bumpScale: 0.06, roughness: 0.84, metalness: 0.04,
+  });
+  const cone = new THREE.Mesh(geo, mat);
   cone.position.y = base + h / 2; cone.castShadow = true; cone.receiveShadow = true;
   tree.add(cone);
-  // snow dusting on each tier rim
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.96, 0.06, 6, 48), snowMat);
-  rim.rotation.x = Math.PI / 2; rim.position.y = base + 0.04; tree.add(rim);
   layers.push({ r, h, base });
 }
-const treeTop = layers[4].base + layers[4].h;
+const treeTop = layers[layers.length - 1].base + layers[layers.length - 1].h;
 function surfaceR(y) {
   let r = 0;
   for (const L of layers) { const t = (y - L.base) / L.h; if (t >= 0 && t <= 1) r = Math.max(r, L.r * (1 - t)); }
   return r;
+}
+
+// Bushy 3D pine branch tufts + soft organic snow-dusted tips (InstancedMesh for 60fps)
+{
+  const tuftRand = mulberry32(777);
+  const tuftGeo = new THREE.ConeGeometry(0.18, 0.52, 6);
+  tuftGeo.rotateX(Math.PI / 2);
+  const tuftMat = new THREE.MeshStandardMaterial({
+    color: 0x1e6639, map: pineTex, roughness: 0.85,
+  });
+  const snowTipGeo = new THREE.SphereGeometry(0.11, 8, 6);
+  const snowTipMat = new THREE.MeshStandardMaterial({ color: 0xf0f6ff, roughness: 0.92, emissive: 0x182844, emissiveIntensity: 0.12 });
+
+  const tuftMatrices = [];
+  const snowMatrices = [];
+  const dummy = new THREE.Object3D();
+
+  layers.forEach((L, li) => {
+    const count = Math.max(10, 26 - li * 2);
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + li * 0.55 + (tuftRand() - 0.5) * 0.14;
+      const rr = L.r * (0.86 + tuftRand() * 0.14);
+      const y = L.base + 0.04 + tuftRand() * 0.16;
+      const sx = 0.75 + (1 - li / TIER_N) * 0.45 + tuftRand() * 0.25;
+      dummy.position.set(Math.cos(a) * rr, y, Math.sin(a) * rr);
+      dummy.rotation.set(0.32 + tuftRand() * 0.18, -a + Math.PI / 2, (tuftRand() - 0.5) * 0.2);
+      dummy.scale.set(sx, sx * 0.72, sx * 1.05);
+      dummy.updateMatrix();
+      tuftMatrices.push(dummy.matrix.clone());
+
+      // Soft frosted snow cushion resting on top of outer boughs
+      if ((k + li) % 2 === 0) {
+        const sr = rr + 0.08;
+        dummy.position.set(Math.cos(a) * sr, y + 0.04, Math.sin(a) * sr);
+        dummy.rotation.set(0, -a, 0);
+        dummy.scale.set(1.25 * sx * 0.7, 0.36, 1.45 * sx * 0.7);
+        dummy.updateMatrix();
+        snowMatrices.push(dummy.matrix.clone());
+      }
+    }
+  });
+
+  const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftMatrices.length);
+  tuftMatrices.forEach((m, idx) => tufts.setMatrixAt(idx, m));
+  tufts.castShadow = true; tufts.receiveShadow = true;
+  tree.add(tufts);
+
+  const snowTips = new THREE.InstancedMesh(snowTipGeo, snowTipMat, snowMatrices.length);
+  snowMatrices.forEach((m, idx) => snowTips.setMatrixAt(idx, m));
+  snowTips.receiveShadow = true;
+  tree.add(snowTips);
 }
 
 // Glow texture for additive light halos & sparkles
