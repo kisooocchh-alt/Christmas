@@ -145,8 +145,8 @@ function layoutCamera() {
   mailbox.rotation.y = layoutFit < 0.7 ? -0.2 : -0.45;
   mailbox.position.z = layoutFit < 0.7 ? 3.6 : 1.6;
   snowmen.forEach(s => {
-    s.group.position.copy(slot(s.slotIndex));
-    s.group.lookAt(camera.position.x, 0, camera.position.z);
+    clampSnowmanPos(s.group.position);
+    clampSnowmanPos(s.target);
     s.label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1);
   });
 }
@@ -383,34 +383,88 @@ const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ size: 0.16, ma
 scene.add(snow);
 
 // ---------- Snowmen ----------
-const snowmen = new Map(); // tarot -> {group, label, born, slotIndex}
+const snowmen = new Map(); // tarot -> {group, body, label, born, slotIndex, target, speed, pause, walkTime, waddlePhase}
 const customSlots = new Map(); // custom tarot -> assigned slot index
 let nextCustomSlot = TAROT.length;
 let totalRecipients = 28;
 const scarfColors = [0xc8102e, 0x2e86de, 0x1f9d55, 0xf2c14e, 0x8e44ad, 0xe67e22];
 let layoutFit = 1; // < 1 on narrow (portrait) screens so everything stays in view
-function slot(i) {
-  let row, n, k, r, span;
-  if (i < 13) { row = 0; n = 13; k = i; r = 6.0; span = 190; }
-  else if (i < 28) { row = 1; n = 15; k = i - 13; r = 8.6; span = 204; }
-  else {
-    const extra = i - 28;
-    row = 2 + Math.floor(extra / 16);
-    n = 16; k = extra % 16;
-    r = 11.2 + (row - 2) * 2.4; span = 210;
-  }
-  const a = THREE.MathUtils.degToRad(-span / 2 + (span * k) / Math.max(1, n - 1));
-  if (layoutFit < 0.7) { // portrait: narrower and deeper so the high camera sees the rows
-    return new THREE.Vector3(r * Math.sin(a) * 0.46, 0, -r * Math.cos(a) * 1.15 - 1.6);
-  }
-  const rx = r * Math.min(1, layoutFit + (row ? 0 : 0.08));
-  return new THREE.Vector3(rx * Math.sin(a), 0, -r * Math.cos(a) - 1.2);
+
+const TREE_MIN_R = 3.2;
+const TREE_MAX_R = 6.5;
+const MAILBOX_CLEAR = 1.55;
+
+function walkBounds() {
+  const portrait = layoutFit < 0.7;
+  return {
+    maxX: portrait ? 3.4 : Math.max(4.4, 6.4 * layoutFit),
+    minZ: portrait ? -6.2 : -5.4,
+    maxZ: portrait ? 2.6 : 2.8,
+  };
 }
+
+function clampSnowmanPos(v) {
+  const { maxX, minZ, maxZ } = walkBounds();
+  v.y = 0;
+  v.x = THREE.MathUtils.clamp(v.x, -maxX, maxX);
+  v.z = THREE.MathUtils.clamp(v.z, minZ, maxZ);
+  // Keep outside the tree + gifts ring and within a cozy distance from the tree
+  let d = Math.hypot(v.x, v.z);
+  if (d < 0.01) { v.x = TREE_MIN_R; d = TREE_MIN_R; }
+  if (d < TREE_MIN_R) { const s = TREE_MIN_R / d; v.x *= s; v.z *= s; }
+  else if (d > TREE_MAX_R) { const s = TREE_MAX_R / d; v.x *= s; v.z *= s; }
+  // Keep politely clear of the mailbox
+  const mx = v.x - mailbox.position.x, mz = v.z - mailbox.position.z;
+  const md = Math.hypot(mx, mz);
+  if (md < MAILBOX_CLEAR) {
+    const s = MAILBOX_CLEAR / Math.max(0.01, md);
+    v.x = mailbox.position.x + mx * s;
+    v.z = mailbox.position.z + mz * s;
+  }
+  v.x = THREE.MathUtils.clamp(v.x, -maxX, maxX);
+  v.z = THREE.MathUtils.clamp(v.z, minZ, maxZ);
+  return v;
+}
+
+function slot(i) {
+  // Golden-angle spiral inside the cozy ring beside the tree
+  const a = i * 2.3999632 + 0.6;
+  const r = 3.7 + ((i * 7) % 11) / 10 * 2.3;
+  return clampSnowmanPos(new THREE.Vector3(Math.sin(a) * r, 0, -Math.cos(a) * r - 0.5));
+}
+
+function pickWalkTarget(fromPos, selfTarot = null) {
+  const { maxX, minZ, maxZ } = walkBounds();
+  let best = null, bestScore = -Infinity;
+  for (let tries = 0; tries < 12; tries++) {
+    const stepA = Math.random() * Math.PI * 2;
+    const stepD = 1.4 + Math.random() * 2.4;
+    const cand = new THREE.Vector3(fromPos.x + Math.cos(stepA) * stepD, 0, fromPos.z + Math.sin(stepA) * stepD);
+    if (tries >= 8) {
+      cand.set((Math.random() * 2 - 1) * maxX, 0, minZ + Math.random() * (maxZ - minZ));
+    }
+    clampSnowmanPos(cand);
+    const treeD = Math.hypot(cand.x, cand.z);
+    if (treeD < TREE_MIN_R - 0.05 || treeD > TREE_MAX_R + 0.05) continue;
+    if (Math.hypot(cand.x - mailbox.position.x, cand.z - mailbox.position.z) < MAILBOX_CLEAR - 0.05) continue;
+    let nearest = 99;
+    snowmen.forEach((other, key) => {
+      if (key === selfTarot) return;
+      nearest = Math.min(nearest, Math.hypot(cand.x - other.group.position.x, cand.z - other.group.position.z));
+    });
+    const score = Math.min(nearest, 2.5) - Math.abs(treeD - 4.7) * 0.25;
+    if (score > bestScore) { bestScore = score; best = cand; }
+  }
+  return best || clampSnowmanPos(fromPos.clone());
+}
+
 function makeSnowman(name, i) {
   const g = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  g.add(bodyGroup);
   const body = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
   const coal = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 });
-  const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; bodyGroup.add(m); return m; };
   add(new THREE.Mesh(new THREE.SphereGeometry(0.52, 24, 18), body), 0, 0.46, 0);
   add(new THREE.Mesh(new THREE.SphereGeometry(0.37, 24, 18), body), 0, 1.08, 0);
   add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 24, 18), body), 0, 1.56, 0);
@@ -432,6 +486,7 @@ function makeSnowman(name, i) {
   const label = makeLabel(name, { bg: 'rgba(10,20,50,0.72)', w: 560, h: 120, font: 'bold 52px Nunito, sans-serif' });
   label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1); label.position.y = 2.6; g.add(label);
   g.userData.label = label;
+  g.userData.body = bodyGroup;
   return g;
 }
 function spawnSnowman(tarot, { celebrate = false } = {}) {
@@ -442,11 +497,23 @@ function spawnSnowman(tarot, { celebrate = false } = {}) {
     i = customSlots.get(tarot);
   }
   const g = makeSnowman(tarot, i);
-  g.position.copy(slot(i));
+  const start = slot(i);
+  g.position.copy(start);
   g.lookAt(camera.position.x, 0, camera.position.z);
   g.scale.setScalar(0.001);
   scene.add(g);
-  snowmen.set(tarot, { group: g, label: g.userData.label, slotIndex: i, born: performance.now() + (celebrate ? 300 : Math.random() * 900) });
+  snowmen.set(tarot, {
+    group: g,
+    body: g.userData.body,
+    label: g.userData.label,
+    slotIndex: i,
+    born: performance.now() + (celebrate ? 300 : Math.random() * 900),
+    target: pickWalkTarget(start, tarot),
+    speed: 0.55 + Math.random() * 0.3,
+    pause: 0.6 + Math.random() * 1.8,
+    walkTime: 0,
+    waddlePhase: Math.random() * Math.PI * 2,
+  });
   if (celebrate) burst(g.position);
   updateCount();
 }
@@ -539,12 +606,78 @@ function tick() {
   // mailbox label bob + hover pulse
   mailLabel.position.y = 2.45 + Math.sin(t * 2.4) * 0.08;
   const ms = mailbox.userData.base * (hoverMail ? 1.06 : 1); mailbox.scale.lerp(new THREE.Vector3(ms, ms, ms), 0.15);
-  // snowmen pop-in
+  // snowmen pop-in + gentle walk around beside the tree
   const now = performance.now();
-  snowmen.forEach(s => {
+  const lerpAngle = (a, b, alpha) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * alpha;
+  snowmen.forEach((s, key) => {
     const k = THREE.MathUtils.clamp((now - s.born) / 900, 0, 1);
     const e = k === 0 ? 0.001 : 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2); // easeOutBack
     s.group.scale.setScalar(Math.max(0.001, e * 0.82));
+    if (k < 1 || reduceMotion) return;
+
+    const pos = s.group.position;
+    if (s.pause > 0) {
+      s.pause -= dt;
+      s.body.position.y *= Math.max(0, 1 - dt * 10);
+      s.body.rotation.z *= Math.max(0, 1 - dt * 10);
+      const faceCam = Math.atan2(camera.position.x - pos.x, camera.position.z - pos.z);
+      s.group.rotation.y = lerpAngle(s.group.rotation.y, faceCam, Math.min(1, dt * 3.5));
+      return;
+    }
+
+    s.walkTime += dt;
+    const dx = s.target.x - pos.x, dz = s.target.z - pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.2 || s.walkTime > 8) {
+      s.pause = 1.6 + Math.random() * 3.0;
+      s.walkTime = 0;
+      s.target = pickWalkTarget(pos, key);
+      return;
+    }
+
+    let vx = (dx / dist) * s.speed;
+    let vz = (dz / dist) * s.speed;
+
+    // Gentle separation from nearby snowmen
+    snowmen.forEach((other, okey) => {
+      if (okey === key) return;
+      const ox = pos.x - other.group.position.x, oz = pos.z - other.group.position.z;
+      const od = Math.hypot(ox, oz);
+      if (od > 0.001 && od < 1.35) {
+        const push = (1.35 - od) * 1.1;
+        vx += (ox / od) * push;
+        vz += (oz / od) * push;
+      }
+    });
+
+    // Steer around tree & mailbox
+    const td = Math.hypot(pos.x, pos.z);
+    if (td > 0.001 && td < TREE_MIN_R + 0.35) {
+      const push = (TREE_MIN_R + 0.35 - td) * 1.8;
+      vx += (pos.x / td) * push;
+      vz += (pos.z / td) * push;
+    }
+    const mx = pos.x - mailbox.position.x, mz = pos.z - mailbox.position.z;
+    const md = Math.hypot(mx, mz);
+    if (md > 0.001 && md < MAILBOX_CLEAR + 0.25) {
+      const push = (MAILBOX_CLEAR + 0.25 - md) * 1.8;
+      vx += (mx / md) * push;
+      vz += (mz / md) * push;
+    }
+
+    const spd = Math.hypot(vx, vz);
+    if (spd > s.speed) { vx = (vx / spd) * s.speed; vz = (vz / spd) * s.speed; }
+    pos.x += vx * dt;
+    pos.z += vz * dt;
+    clampSnowmanPos(pos);
+
+    if (spd > 0.05) {
+      const heading = Math.atan2(vx, vz);
+      s.group.rotation.y = lerpAngle(s.group.rotation.y, heading, Math.min(1, dt * 6));
+      s.waddlePhase += dt * (6.5 + s.speed * 2);
+      s.body.position.y = Math.abs(Math.sin(s.waddlePhase)) * 0.085;
+      s.body.rotation.z = Math.sin(s.waddlePhase) * 0.08;
+    }
   });
   // bursts
   for (let b = bursts.length - 1; b >= 0; b--) {
