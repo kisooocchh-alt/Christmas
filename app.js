@@ -509,8 +509,8 @@ function spawnSnowman(tarot, { celebrate = false } = {}) {
     slotIndex: i,
     born: performance.now() + (celebrate ? 300 : Math.random() * 900),
     target: pickWalkTarget(start, tarot),
-    speed: 0.55 + Math.random() * 0.3,
-    pause: 0.6 + Math.random() * 1.8,
+    speed: 1.05 + Math.random() * 0.4,
+    pause: 0,
     walkTime: 0,
     waddlePhase: Math.random() * Math.PI * 2,
   });
@@ -613,7 +613,7 @@ function tick() {
     const k = THREE.MathUtils.clamp((now - s.born) / 900, 0, 1);
     const e = k === 0 ? 0.001 : 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2); // easeOutBack
     s.group.scale.setScalar(Math.max(0.001, e * 0.82));
-    if (k < 1 || reduceMotion) return;
+    if (k < 1) return;
 
     const pos = s.group.position;
     if (s.pause > 0) {
@@ -628,8 +628,8 @@ function tick() {
     s.walkTime += dt;
     const dx = s.target.x - pos.x, dz = s.target.z - pos.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.2 || s.walkTime > 8) {
-      s.pause = 1.6 + Math.random() * 3.0;
+    if (dist < 0.22 || s.walkTime > 7) {
+      s.pause = 0.5 + Math.random() * 1.2;
       s.walkTime = 0;
       s.target = pickWalkTarget(pos, key);
       return;
@@ -673,10 +673,10 @@ function tick() {
 
     if (spd > 0.05) {
       const heading = Math.atan2(vx, vz);
-      s.group.rotation.y = lerpAngle(s.group.rotation.y, heading, Math.min(1, dt * 6));
-      s.waddlePhase += dt * (6.5 + s.speed * 2);
-      s.body.position.y = Math.abs(Math.sin(s.waddlePhase)) * 0.085;
-      s.body.rotation.z = Math.sin(s.waddlePhase) * 0.08;
+      s.group.rotation.y = lerpAngle(s.group.rotation.y, heading, Math.min(1, dt * 7));
+      s.waddlePhase += dt * (7.5 + s.speed * 2);
+      s.body.position.y = Math.abs(Math.sin(s.waddlePhase)) * 0.12;
+      s.body.rotation.z = Math.sin(s.waddlePhase) * 0.11;
     }
   });
   // bursts
