@@ -228,24 +228,98 @@ function surfaceR(y) {
   return r;
 }
 
-// Ornaments
-const ornColors = [0xd7263d, 0xf2c14e, 0xd8dee9, 0x2e86de, 0xc8102e, 0xb388eb];
-const ornMats = ornColors.map(c => new THREE.MeshStandardMaterial({ color: c, metalness: 0.65, roughness: 0.22, emissive: c, emissiveIntensity: 0.08 }));
+// Glow texture for additive light halos & sparkles
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.25, 'rgba(255,244,210,0.85)');
+  grd.addColorStop(0.55, 'rgba(255,215,120,0.28)');
+  grd.addColorStop(1, 'rgba(255,215,120,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+// Ornaments (glossy baubles with gold caps)
+const ornColors = [0xd7263d, 0xf2c14e, 0xe8eef8, 0x2e86de, 0xc8102e, 0xb388eb, 0xff8fab];
+const ornMats = ornColors.map(c => new THREE.MeshStandardMaterial({ color: c, metalness: 0.78, roughness: 0.16, emissive: c, emissiveIntensity: 0.14 }));
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xf7cf68, metalness: 0.9, roughness: 0.2, emissive: 0x4a3200, emissiveIntensity: 0.25 });
+const capGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.035, 10);
 const rand = mulberry32(2026);
-for (let i = 0; i < 72; i++) {
-  const y = 1.25 + rand() * (treeTop - 1.9);
+for (let i = 0; i < 84; i++) {
+  const y = 1.2 + rand() * (treeTop - 1.85);
   const a = rand() * Math.PI * 2;
-  const r = surfaceR(y) + 0.07;
-  const s = 0.085 + rand() * 0.06;
-  const orn = new THREE.Mesh(new THREE.SphereGeometry(s, 16, 12), ornMats[i % ornMats.length]);
+  const r = surfaceR(y) + 0.075;
+  const s = 0.08 + rand() * 0.06;
+  const orn = new THREE.Group();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(s, 18, 14), ornMats[i % ornMats.length]);
+  ball.castShadow = true;
+  orn.add(ball);
+  const cap = new THREE.Mesh(capGeo, goldMat);
+  cap.position.y = s * 0.92;
+  orn.add(cap);
   orn.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-  orn.castShadow = true;
   tree.add(orn);
 }
+
+// Sparkling crystal icicles hanging beneath the snow-dusted tier rims
+const icicleMat = new THREE.MeshStandardMaterial({
+  color: 0xdff4ff, emissive: 0x7ad3ff, emissiveIntensity: 0.32,
+  metalness: 0.35, roughness: 0.08, transparent: true, opacity: 0.85,
+});
+layers.forEach((L, li) => {
+  const count = 18 - li * 2;
+  for (let k = 0; k < count; k++) {
+    const a = (k / count) * Math.PI * 2 + li * 0.4;
+    const len = 0.16 + ((k * 7 + li * 3) % 5) * 0.04;
+    const ic = new THREE.Mesh(new THREE.ConeGeometry(0.022, len, 6), icicleMat);
+    ic.rotation.x = Math.PI;
+    ic.position.set(Math.cos(a) * (L.r * 0.95), L.base - len * 0.45, Math.sin(a) * (L.r * 0.95));
+    tree.add(ic);
+  }
+});
+
+// Crimson velvet ribbon bows & swaying golden bells
+const bowMat = new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.45, metalness: 0.15, emissive: 0x2a0006, emissiveIntensity: 0.2 });
+const bells = [];
+for (let i = 0; i < 14; i++) {
+  const y = 1.45 + (i / 14) * (treeTop - 2.35);
+  const a = i * 2.15 + 0.9;
+  const r = surfaceR(y) + 0.08;
+  if (i % 2 === 0) {
+    // Festive ribbon bow
+    const bow = new THREE.Group();
+    const loopGeo = new THREE.TorusGeometry(0.085, 0.026, 8, 16);
+    const l1 = new THREE.Mesh(loopGeo, bowMat); l1.position.set(-0.075, 0.02, 0); l1.scale.set(1.15, 0.75, 0.6); bow.add(l1);
+    const l2 = new THREE.Mesh(loopGeo, bowMat); l2.position.set(0.075, 0.02, 0); l2.scale.set(1.15, 0.75, 0.6); bow.add(l2);
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), bowMat); bow.add(knot);
+    const tailGeo = new THREE.BoxGeometry(0.036, 0.16, 0.014);
+    const t1 = new THREE.Mesh(tailGeo, bowMat); t1.position.set(-0.045, -0.09, 0); t1.rotation.z = 0.25; bow.add(t1);
+    const t2 = new THREE.Mesh(tailGeo, bowMat); t2.position.set(0.045, -0.09, 0); t2.rotation.z = -0.25; bow.add(t2);
+    bow.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    bow.lookAt(Math.cos(a) * (r + 2), y, Math.sin(a) * (r + 2));
+    tree.add(bow);
+  } else {
+    // Swaying golden bell
+    const bellPivot = new THREE.Group();
+    const cup = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.16, 14, 1, true), goldMat);
+    cup.position.y = -0.08; bellPivot.add(cup);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.015, 8, 16), goldMat);
+    rim.rotation.x = Math.PI / 2; rim.position.y = -0.16; bellPivot.add(rim);
+    const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), goldMat);
+    clapper.position.y = -0.17; bellPivot.add(clapper);
+    bellPivot.position.set(Math.cos(a) * (r + 0.03), y + 0.06, Math.sin(a) * (r + 0.03));
+    bellPivot.rotation.y = -a;
+    tree.add(bellPivot);
+    bells.push({ pivot: bellPivot, phase: i * 1.3 });
+  }
+}
+
 // Candy canes
 const caneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, map: stripeTexture() });
-for (let i = 0; i < 10; i++) {
-  const y = 1.6 + (i / 10) * 3.2, a = i * 2.4 + 0.5, r = surfaceR(y) + 0.06;
+for (let i = 0; i < 12; i++) {
+  const y = 1.55 + (i / 12) * 3.3, a = i * 2.4 + 0.5, r = surfaceR(y) + 0.065;
   const curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 0.1, 0), new THREE.Vector3(0.05, 0.2, 0), new THREE.Vector3(0.12, 0.17, 0)]);
   const cane = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.025, 8), caneMat);
@@ -260,45 +334,111 @@ function stripeTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 1); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-// Fairy lights (twinkling)
-const bulbColors = [0xffd27a, 0xff6b6b, 0x7ad3ff, 0x9dff9d];
-const bulbMats = bulbColors.map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.6 }));
-const bulbGeo = new THREE.SphereGeometry(0.045, 8, 6);
-const NB = 170;
+// Dynamic chasing fairy lights + soft additive glow halos
+const bulbPalette = [0xffd87a, 0xff5e6c, 0x7ad7ff, 0x7eff9e, 0xfff2cc];
+const BULB_GROUPS = 12;
+const bulbMats = Array.from({ length: BULB_GROUPS }, (_, i) => {
+  const c = bulbPalette[i % bulbPalette.length];
+  return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.8 });
+});
+const bulbHaloMats = Array.from({ length: BULB_GROUPS }, (_, i) => new THREE.SpriteMaterial({
+  map: glowTex, color: bulbPalette[i % bulbPalette.length], transparent: true,
+  opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending,
+}));
+const bulbGeo = new THREE.SphereGeometry(0.048, 8, 6);
+const NB = 210;
 for (let k = 0; k < NB; k++) {
-  const s = k / NB, y = 1.2 + s * (treeTop - 1.55), a = s * Math.PI * 2 * 7.5;
-  const r = surfaceR(y) + 0.045;
-  const b = new THREE.Mesh(bulbGeo, bulbMats[k % bulbMats.length]);
-  b.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+  const s = k / NB, y = 1.16 + s * (treeTop - 1.5), a = s * Math.PI * 2 * 8.5;
+  const r = surfaceR(y) + 0.05;
+  const gi = k % BULB_GROUPS;
+  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const b = new THREE.Mesh(bulbGeo, bulbMats[gi]);
+  b.position.set(x, y, z);
   tree.add(b);
+  if (k % 3 === 0) {
+    const halo = new THREE.Sprite(bulbHaloMats[gi]);
+    halo.position.set(x, y, z);
+    halo.scale.setScalar(0.38);
+    tree.add(halo);
+  }
 }
-// Gold garland
+
+// Gold garland + counter-spiraling luminous pearl garland
 {
   const pts = [];
   for (let k = 0; k <= 300; k++) {
     const s = k / 300, y = 1.15 + s * (treeTop - 1.7), a = s * Math.PI * 2 * 4.5 + 1.3;
-    const r = surfaceR(y) + 0.05; pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
+    const r = surfaceR(y) + 0.055; pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
   }
-  const garland = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 600, 0.028, 6),
-    new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 0.9, roughness: 0.25, emissive: 0x3a2a00 }));
+  const garland = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 600, 0.028, 6), goldMat);
   tree.add(garland);
+
+  const pearlMat = new THREE.MeshStandardMaterial({ color: 0xfff8eb, metalness: 0.5, roughness: 0.18, emissive: 0xffe4b5, emissiveIntensity: 0.25 });
+  const pearlGeo = new THREE.SphereGeometry(0.032, 8, 6);
+  for (let k = 0; k <= 135; k++) {
+    const s = k / 135, y = 1.2 + s * (treeTop - 1.75), a = -s * Math.PI * 2 * 4.0 + 0.4;
+    const r = surfaceR(y) + 0.06;
+    const p = new THREE.Mesh(pearlGeo, pearlMat);
+    p.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    tree.add(p);
+  }
 }
-// Star
+
+// Dynamic colored holiday lights orbiting & pulsing around the tree
+const treeLights = [
+  { light: new THREE.PointLight(0xffcf66, 10, 9, 2), r: 2.6, y: 2.2, speed: 0.55, phase: 0, base: 10 },
+  { light: new THREE.PointLight(0xff6b7a, 8, 8, 2), r: 2.2, y: 3.6, speed: -0.45, phase: 2.1, base: 8 },
+  { light: new THREE.PointLight(0x88d4ff, 7, 8, 2), r: 1.7, y: 4.8, speed: 0.65, phase: 4.2, base: 7 },
+];
+treeLights.forEach(tl => scene.add(tl.light));
+const baseGlow = new THREE.PointLight(0xffc978, 12, 8, 2);
+baseGlow.position.set(0, 0.7, 0.6);
+scene.add(baseGlow);
+
+// Radiant Star Topper with pulsing glow halo
+let starHalo = null, starGlow = null;
 const star = (() => {
   const shape = new THREE.Shape();
   for (let i = 0; i < 10; i++) {
-    const r = i % 2 ? 0.19 : 0.44, a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+    const r = i % 2 ? 0.2 : 0.48, a = (i / 10) * Math.PI * 2 + Math.PI / 2;
     const x = Math.cos(a) * r, y = Math.sin(a) * r;
     i ? shape.lineTo(x, y) : shape.moveTo(x, y);
   }
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 });
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.11, bevelEnabled: true, bevelThickness: 0.045, bevelSize: 0.032, bevelSegments: 2 });
   geo.center();
-  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xffb300, emissiveIntensity: 1.4, metalness: 0.5, roughness: 0.3 }));
-  m.position.y = treeTop + 0.3;
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffb700, emissiveIntensity: 1.8, metalness: 0.6, roughness: 0.2 }));
+  m.position.y = treeTop + 0.32;
   tree.add(m);
-  const glow = new THREE.PointLight(0xffcf66, 6, 6, 2); glow.position.y = treeTop + 0.3; tree.add(glow);
+  starHalo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, color: 0xffd97d, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  starHalo.position.y = treeTop + 0.32;
+  starHalo.scale.setScalar(2.1);
+  tree.add(starHalo);
+  starGlow = new THREE.PointLight(0xffd266, 12, 9, 2);
+  starGlow.position.y = treeTop + 0.32;
+  tree.add(starGlow);
   return m;
 })();
+
+// Dynamic swirling golden magic sparkles rising around the tree
+const SPARKLE_N = 65;
+const sparkleGeo = new THREE.BufferGeometry();
+const sparklePos = new Float32Array(SPARKLE_N * 3);
+const sparkleData = Array.from({ length: SPARKLE_N }, (_, i) => ({
+  h: (i / SPARKLE_N) * (treeTop + 0.6),
+  angle: (i / SPARKLE_N) * Math.PI * 2 * 3,
+  speed: 0.35 + (i % 5) * 0.09,
+  rise: 0.22 + (i % 4) * 0.07,
+  offset: 0.28 + (i % 6) * 0.12,
+}));
+sparkleGeo.setAttribute('position', new THREE.BufferAttribute(sparklePos, 3));
+const sparkleMat = new THREE.PointsMaterial({
+  size: 0.24, map: glowTex, color: 0xffe699, transparent: true, opacity: 0.9,
+  depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const treeSparkles = new THREE.Points(sparkleGeo, sparkleMat);
+scene.add(treeSparkles);
 
 // Gifts under the tree (don't spin)
 const gifts = new THREE.Group(); scene.add(gifts);
@@ -592,8 +732,53 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').match
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   if (!dragging) { spinVel += (AUTO_SPIN - spinVel) * Math.min(1, dt * 0.9); tree.rotation.y += spinVel * dt; }
-  bulbMats.forEach((m, i) => { m.emissiveIntensity = 0.9 + 1.1 * (0.5 + 0.5 * Math.sin(t * 2.2 + i * 1.7)); });
-  star.rotation.y = Math.sin(t * 0.8) * 0.4; star.position.y = treeTop + 0.3 + Math.sin(t * 1.6) * 0.04;
+  // Chasing fairy lights + additive glow halos
+  bulbMats.forEach((m, i) => {
+    const wave = 0.5 + 0.5 * Math.sin(t * 3.4 - i * 0.65);
+    const sparkle = 0.5 + 0.5 * Math.sin(t * 7.2 + i * 2.3);
+    const p = 0.7 * wave + 0.3 * sparkle;
+    m.emissiveIntensity = 0.55 + 2.35 * p;
+    bulbHaloMats[i].opacity = 0.2 + 0.78 * p;
+  });
+  // Radiant star topper breathing glow
+  const starY = treeTop + 0.32 + Math.sin(t * 1.6) * 0.04;
+  star.rotation.y = Math.sin(t * 0.8) * 0.45;
+  star.position.y = starY;
+  if (starHalo) {
+    const sp = 1 + 0.14 * Math.sin(t * 2.8);
+    starHalo.position.y = starY;
+    starHalo.scale.setScalar(2.15 * sp);
+    starHalo.material.opacity = 0.72 + 0.25 * Math.sin(t * 2.8);
+  }
+  if (starGlow) {
+    starGlow.position.y = starY;
+    starGlow.intensity = 10 + 4 * Math.sin(t * 2.8);
+  }
+  // Orbiting dynamic holiday lights + warm base glow
+  treeLights.forEach(tl => {
+    const a = t * tl.speed + tl.phase;
+    tl.light.position.set(Math.cos(a) * tl.r, tl.y + Math.sin(t * 1.3 + tl.phase) * 0.25, Math.sin(a) * tl.r);
+    tl.light.intensity = tl.base * (0.75 + 0.35 * Math.sin(t * 2.4 + tl.phase));
+  });
+  baseGlow.intensity = 10 + 2.5 * Math.sin(t * 1.8);
+  // Gently swaying golden bells
+  bells.forEach(b => {
+    b.pivot.rotation.z = Math.sin(t * 2.3 + b.phase) * 0.12;
+  });
+  // Swirling golden magic sparkles rising around the tree
+  for (let i = 0; i < SPARKLE_N; i++) {
+    const sd = sparkleData[i];
+    sd.h += sd.rise * dt;
+    if (sd.h > treeTop + 0.85) sd.h = 0.7;
+    sd.angle += sd.speed * dt;
+    const r = Math.max(0.45, surfaceR(sd.h) + sd.offset + Math.sin(t * 1.8 + i) * 0.12);
+    const j = i * 3;
+    sparklePos[j] = Math.cos(sd.angle) * r;
+    sparklePos[j + 1] = sd.h;
+    sparklePos[j + 2] = Math.sin(sd.angle) * r;
+  }
+  sparkleGeo.attributes.position.needsUpdate = true;
+  sparkleMat.opacity = 0.72 + 0.22 * Math.sin(t * 3.1);
   // snow
   const wind = Math.sin(t * 0.25) * 0.35;
   for (let i = 0; i < SNOW_N; i++) {
