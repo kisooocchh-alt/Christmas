@@ -124,6 +124,17 @@ input:focus, textarea:focus { border-color: var(--red); outline: none; }
   padding: 6px; cursor: pointer; text-decoration: underline; }
 .link-btn:hover { color: var(--ink); }
 
+/* ---------- Pity / Reconfirm Popup ---------- */
+.pity-overlay { z-index: 30; }
+.pity-card { width: min(390px, 100%); text-align: center; background: #fffdf8; padding: 28px 24px 22px;
+  border-top: 6px solid var(--red); }
+.pity-card.repop { animation: pop .28s cubic-bezier(.2,.9,.3,1.25); }
+.pity-emoji { font-size: 52px; line-height: 1.1; margin-bottom: 10px; }
+.pity-msg { color: #52463b; font-size: 15.5px; line-height: 1.55; margin: 8px 0 20px; }
+.pity-actions { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.pity-actions .accept-btn { transition: transform .2s ease, background .15s, font-size .2s ease; }
+.pity-actions .decline-btn { transition: transform .2s ease, opacity .2s ease; }
+
 /* ---------- Admin ---------- */
 .admin { width: min(1100px, 100%); }
 .admin-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-right: 36px; flex-wrap: wrap; }

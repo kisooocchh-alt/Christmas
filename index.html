@@ -175,6 +175,20 @@
     </section>
   </div>
 
+  <!-- Playful Pity / Reconfirm Popup when user clicks Decline -->
+  <div id="pityOverlay" class="modal pity-overlay" hidden>
+    <div class="backdrop"></div>
+    <section id="pityCard" class="card pity-card" role="dialog" aria-modal="true" aria-labelledby="pityTitle">
+      <div id="pityEmoji" class="pity-emoji" aria-hidden="true">🥺</div>
+      <h2 id="pityTitle">Are you sure?</h2>
+      <p id="pityMsg" class="pity-msg"></p>
+      <div class="pity-actions">
+        <button id="pityAcceptBtn" class="primary accept-btn" type="button">Fine, I'll be there! 🎄</button>
+        <button id="pityRejectBtn" class="ghost decline-btn" type="button">Still can't make it</button>
+      </div>
+    </section>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

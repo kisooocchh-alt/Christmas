@@ -566,20 +566,111 @@ if (demo) window.__xmas = { camera, mailbox, THREE };
 const $ = s => document.querySelector(s);
 const modal = $('#modal'), loginCard = $('#loginCard'), letterCard = $('#letterCard'), adminCard = $('#adminCard');
 const inviteOverlay = $('#inviteOverlay');
+const pityOverlay = $('#pityOverlay'), pityCard = $('#pityCard');
 let session = null; // {name, pass}
 let currentInvite = null;
 let currentRsvp = null;
+let pityStep = 0;
+
+const PITY_STEPS = [
+  {
+    emoji: '🥺',
+    title: 'Wait… are you really sure?',
+    msg: "Kinson will be so sad if you don't come! Christmas just won't feel the same without you.",
+    accept: "Okay fine, I'll come! 🎄",
+    reject: "Sorry, still can't",
+  },
+  {
+    emoji: '⛄💔',
+    title: 'Even your snowman is crying…',
+    msg: 'Your little snowman put on its best scarf just hoping to see you there. Pretty please?',
+    accept: "Alright, I'm in! ☃",
+    reject: 'No, really!',
+  },
+  {
+    emoji: '🎄😢',
+    title: 'Think about the Christmas vibes!',
+    msg: 'Good food, warm laughs, holiday music, and Kinson waiting by the door… you sure you want to miss that?',
+    accept: 'You convinced me, count me in! 🎉',
+    reject: 'Still saying no',
+  },
+  {
+    emoji: '🎅🙏',
+    title: 'Santa checked his list twice…',
+    msg: 'He said declining a Christmas invite puts you straight onto the Naughty List. Better reconsider!',
+    accept: 'Save me from the Naughty List! 🎅',
+    reject: 'I risk the Naughty List',
+  },
+  {
+    emoji: '❄️😭',
+    title: 'My heart just froze over…',
+    msg: "It's literally snowing indoors now. Only one green button can melt this winter sadness.",
+    accept: "Fine! I'll be there! 💚",
+    reject: 'Let it snow',
+  },
+  {
+    emoji: '🎁🥺',
+    title: 'What if there are surprises waiting?',
+    msg: "You'll never know what memories we're going to make unless you show up! Come on, say yes!",
+    accept: "Okay okay, I'll go! 🎁",
+    reject: 'Still declining',
+  },
+  {
+    emoji: '🥹✨',
+    title: 'Just drop by for a little while?',
+    msg: "Even a short visit would make Kinson's whole Christmas! Please don't break this tiny holiday heart.",
+    accept: 'Alright, see you there! ✨',
+    reject: 'Nope, still no',
+  },
+  {
+    emoji: '🦌😢',
+    title: 'Rudolph lost his glow…',
+    msg: 'Every time you click reject, a reindeer loses its sparkle. Click the green button to save Christmas!',
+    accept: 'Save Rudolph — I accept! 🦌',
+    reject: 'Sorry Rudolph',
+  },
+  {
+    emoji: '🍪💔',
+    title: 'Who is going to eat all the treats?',
+    msg: 'We saved the best seat and the best snacks just for you. Surely you cannot say no to that?',
+    accept: 'Did someone say snacks? Yes! 🍪',
+    reject: 'Still no snacks for me',
+  },
+  {
+    emoji: '🕯️🥺',
+    title: 'Are you 1000% sure about this?',
+    msg: "I can keep asking all night… because we genuinely really, really want you there with us!",
+    accept: "Haha okay, I give in — I'm coming! 🎄",
+    reject: 'Try me',
+  },
+  {
+    emoji: '☃️🙏',
+    title: 'Plot twist: the Reject button is broken!',
+    msg: 'Looks like the only button that actually works is the big green one. Destiny says you must come!',
+    accept: 'Accept my destiny! 🎄',
+    reject: 'Click reject anyway',
+  },
+  {
+    emoji: '❤️🎄',
+    title: 'One last (not really last) plea!',
+    msg: "Kinson put so much love into this Christmas invite for you. Press green and make everyone's day!",
+    accept: "Yes!! I'll be there! ❤️🎄",
+    reject: 'Ask me again…',
+  },
+];
 
 function show(card) {
   modal.hidden = false;
   [loginCard, letterCard, adminCard].forEach(c => { c.hidden = c !== card; });
 }
-function closeInvitePopup() { inviteOverlay.hidden = true; }
+function closePityPopup() { pityOverlay.hidden = true; }
+function closeInvitePopup() { closePityPopup(); inviteOverlay.hidden = true; }
 function closeModal() { closeInvitePopup(); modal.hidden = true; }
 modal.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
 inviteOverlay.addEventListener('click', e => { if (e.target.closest('[data-close-invite]')) closeInvitePopup(); });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
+  if (!pityOverlay.hidden) return; // Keep pity prompt open until user accepts
   if (!inviteOverlay.hidden) { closeInvitePopup(); return; }
   if (!modal.hidden) closeModal();
 });
@@ -646,9 +737,29 @@ function openInvitePopup() {
   inviteOverlay.hidden = false;
 }
 
+function showPityPopup(step = 0) {
+  pityStep = step;
+  const s = PITY_STEPS[step % PITY_STEPS.length];
+  $('#pityEmoji').textContent = s.emoji;
+  $('#pityTitle').textContent = s.title;
+  $('#pityMsg').textContent = s.msg;
+  const acc = $('#pityAcceptBtn'), rej = $('#pityRejectBtn');
+  acc.textContent = s.accept;
+  rej.textContent = s.reject;
+  const grow = Math.min(1.12, 1 + step * 0.02);
+  const shrink = Math.max(0.84, 1 - step * 0.02);
+  acc.style.transform = `scale(${grow})`;
+  rej.style.transform = `scale(${shrink})`;
+  rej.style.opacity = String(Math.max(0.65, 1 - step * 0.03));
+  pityOverlay.hidden = false;
+  pityCard.classList.remove('repop');
+  void pityCard.offsetWidth;
+  pityCard.classList.add('repop');
+}
+
 async function submitRsvp(status) {
-  const acc = $('#rsvpAcceptBtn'), dec = $('#rsvpDeclineBtn');
-  acc.disabled = dec.disabled = true;
+  const btns = [$('#rsvpAcceptBtn'), $('#rsvpDeclineBtn'), $('#pityAcceptBtn'), $('#pityRejectBtn')];
+  btns.forEach(b => { if (b) b.disabled = true; });
   try {
     const note = $('#inviteNote').value.trim();
     const res = await rpc('respond_invitation', {
@@ -663,13 +774,15 @@ async function submitRsvp(status) {
   } catch (err) {
     toast(err.message || 'Could not save RSVP. Please try again.');
   } finally {
-    acc.disabled = dec.disabled = false;
+    btns.forEach(b => { if (b) b.disabled = false; });
   }
 }
 
 $('#openInviteBtn').addEventListener('click', openInvitePopup);
 $('#rsvpAcceptBtn').addEventListener('click', () => submitRsvp('accepted'));
-$('#rsvpDeclineBtn').addEventListener('click', () => submitRsvp('declined'));
+$('#rsvpDeclineBtn').addEventListener('click', () => showPityPopup(0));
+$('#pityAcceptBtn').addEventListener('click', () => submitRsvp('accepted'));
+$('#pityRejectBtn').addEventListener('click', () => showPityPopup(pityStep + 1));
 
 async function login(name, pass) {
   const res = await rpc('open_letter', { p_name: name, p_pass: pass });
