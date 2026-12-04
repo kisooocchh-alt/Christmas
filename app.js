@@ -23,28 +23,90 @@ async function rpc(fn, args = {}) {
 }
 
 // Local preview only (?demo with no Supabase configured). Password is "demo".
-const demoState = { confirmed: new URLSearchParams(location.search).has('all') ? [...TAROT] : ['The Star', 'The Sun', 'Ace of Cups'], views: [] };
+const demoState = {
+  confirmed: new URLSearchParams(location.search).has('all') ? TAROT.slice(0, 28) : ['The Star', 'The Sun', 'Ace of Cups'],
+  views: [],
+  invitation: {
+    enabled: true,
+    title: 'Christmas Party Invitation 🎄',
+    body: 'Come celebrate Christmas with us! Drinks, snacks, and good vibes.',
+    event_date: 'Dec 25, 7:00 PM',
+    event_location: "Kinson's Place",
+    accept_label: "I'll be there! 🎄",
+    decline_label: "Sorry, can't make it",
+  },
+  rsvps: {},
+  people: TAROT.slice(0, 28).map((t, i) => ({
+    name: i === 27 ? 'Hailey' : `Person ${i + 1}`,
+    tarot: t,
+    letter: `Dear ${i === 27 ? 'Hailey' : `Person ${i + 1}`},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!`,
+    sort_order: i + 1,
+  })),
+};
 function demoRpc(fn, a) {
   const ok = a.p_pass === 'demo';
   const isAdmin = (a.p_name || '').trim().toLowerCase() === 'kinson';
   const name = (a.p_name || '').trim();
-  const tarot = TAROT[Math.abs([...name].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)) % TAROT.length];
+  const found = demoState.people.find(p => p.name.toLowerCase() === name.toLowerCase());
+  const tarot = found?.tarot || TAROT[Math.abs([...name].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)) % TAROT.length];
   if (fn === 'confirmed_snowmen') return [...demoState.confirmed];
+  if (fn === 'scene_snowmen') return { confirmed: [...demoState.confirmed], total: demoState.people.length };
   if (!ok) return { ok: false };
   if (fn === 'open_letter') {
-    if (isAdmin) return { ok: true, admin: true };
-    demoState.views.push({ name, ip: '203.0.113.7', user_agent: navigator.userAgent, viewed_at: new Date().toISOString() });
-    return { ok: true, admin: false, name, tarot, confirmed: demoState.confirmed.includes(tarot),
-      letter: `Dear ${name},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!` };
+    if (isAdmin) return { ok: true, admin: true, name: 'Kinson' };
+    demoState.views.push({ name: found?.name || name, ip: '203.0.113.7', user_agent: navigator.userAgent, viewed_at: new Date().toISOString() });
+    return {
+      ok: true, admin: false, name: found?.name || name, tarot, confirmed: demoState.confirmed.includes(tarot),
+      letter: found?.letter || `Dear ${name},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!`,
+      invitation: { ...demoState.invitation },
+      rsvp: demoState.rsvps[found?.name || name] || null,
+    };
   }
   if (fn === 'confirm_letter') { if (!demoState.confirmed.includes(tarot)) demoState.confirmed.push(tarot); return { ok: true, tarot }; }
+  if (fn === 'respond_invitation') {
+    const key = found?.name || name;
+    demoState.rsvps[key] = { status: a.p_status, note: a.p_note || null, responded_at: new Date().toISOString() };
+    return { ok: true, ...demoState.rsvps[key] };
+  }
+  if (fn === 'admin_save_invitation') {
+    if (!isAdmin) return { ok: false };
+    Object.assign(demoState.invitation, {
+      enabled: a.p_enabled, title: a.p_title, body: a.p_body,
+      event_date: a.p_event_date, event_location: a.p_event_location,
+      accept_label: a.p_accept_label, decline_label: a.p_decline_label,
+    });
+    return { ok: true, invitation: { ...demoState.invitation } };
+  }
+  if (fn === 'admin_upsert_recipient') {
+    if (!isAdmin) return { ok: false };
+    if (a.p_original_name) {
+      const p = demoState.people.find(x => x.name === a.p_original_name);
+      if (p) { p.name = a.p_recipient_name; p.tarot = a.p_tarot; p.letter = a.p_letter; }
+    } else {
+      demoState.people.push({ name: a.p_recipient_name, tarot: a.p_tarot, letter: a.p_letter, sort_order: demoState.people.length + 1 });
+    }
+    return { ok: true, name: a.p_recipient_name };
+  }
+  if (fn === 'admin_delete_recipient') {
+    if (!isAdmin) return { ok: false };
+    demoState.people = demoState.people.filter(x => x.name !== a.p_recipient_name);
+    return { ok: true };
+  }
   if (fn === 'admin_report') {
-    return { ok: isAdmin, failed_logins_7d: 2, log: [...demoState.views].reverse(),
-      people: TAROT.map((t, i) => ({ name: `Person ${i + 1}`, tarot: t, views: i % 3 ? 0 : 2,
+    return {
+      ok: isAdmin, failed_logins_7d: 2, log: [...demoState.views].reverse(),
+      invitation: { ...demoState.invitation },
+      people: demoState.people.map((p, i) => ({
+        name: p.name, tarot: p.tarot, letter: p.letter, views: i % 3 ? 0 : 2,
         first_viewed: i % 3 ? null : new Date(Date.now() - 864e5).toISOString(),
         last_viewed: i % 3 ? null : new Date().toISOString(),
         last_ip: i % 3 ? null : '203.0.113.' + i, ips: i % 3 ? [] : ['203.0.113.' + i],
-        confirmed_at: demoState.confirmed.includes(t) ? new Date().toISOString() : null })) };
+        confirmed_at: demoState.confirmed.includes(p.tarot) ? new Date().toISOString() : null,
+        rsvp_status: demoState.rsvps[p.name]?.status || null,
+        rsvp_note: demoState.rsvps[p.name]?.note || null,
+        rsvp_at: demoState.rsvps[p.name]?.responded_at || null,
+      })),
+    };
   }
 }
 
@@ -82,8 +144,8 @@ function layoutCamera() {
   mailbox.position.x = layoutFit < 0.7 ? 1.75 : 3.9;
   mailbox.rotation.y = layoutFit < 0.7 ? -0.2 : -0.45;
   mailbox.position.z = layoutFit < 0.7 ? 3.6 : 1.6;
-  snowmen.forEach((s, t) => {
-    s.group.position.copy(slot(TAROT.indexOf(t)));
+  snowmen.forEach(s => {
+    s.group.position.copy(slot(s.slotIndex));
     s.group.lookAt(camera.position.x, 0, camera.position.z);
     s.label.scale.set(2.4 * labelK(), 0.52 * labelK(), 1);
   });
@@ -321,13 +383,23 @@ const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ size: 0.16, ma
 scene.add(snow);
 
 // ---------- Snowmen ----------
-const snowmen = new Map(); // tarot -> {group, born}
+const snowmen = new Map(); // tarot -> {group, label, born, slotIndex}
+const customSlots = new Map(); // custom tarot -> assigned slot index
+let nextCustomSlot = TAROT.length;
+let totalRecipients = 28;
 const scarfColors = [0xc8102e, 0x2e86de, 0x1f9d55, 0xf2c14e, 0x8e44ad, 0xe67e22];
 let layoutFit = 1; // < 1 on narrow (portrait) screens so everything stays in view
 function slot(i) {
-  const row = i < 13 ? 0 : 1, n = row ? 14 : 13, k = row ? i - 13 : i;
-  const r = row ? 8.6 : 6.0, span = row ? 200 : 190;
-  const a = THREE.MathUtils.degToRad(-span / 2 + (span * k) / (n - 1));
+  let row, n, k, r, span;
+  if (i < 13) { row = 0; n = 13; k = i; r = 6.0; span = 190; }
+  else if (i < 28) { row = 1; n = 15; k = i - 13; r = 8.6; span = 204; }
+  else {
+    const extra = i - 28;
+    row = 2 + Math.floor(extra / 16);
+    n = 16; k = extra % 16;
+    r = 11.2 + (row - 2) * 2.4; span = 210;
+  }
+  const a = THREE.MathUtils.degToRad(-span / 2 + (span * k) / Math.max(1, n - 1));
   if (layoutFit < 0.7) { // portrait: narrower and deeper so the high camera sees the rows
     return new THREE.Vector3(r * Math.sin(a) * 0.46, 0, -r * Math.cos(a) * 1.15 - 1.6);
   }
@@ -363,18 +435,22 @@ function makeSnowman(name, i) {
   return g;
 }
 function spawnSnowman(tarot, { celebrate = false } = {}) {
-  const i = TAROT.indexOf(tarot);
-  if (i < 0 || snowmen.has(tarot)) return;
+  if (!tarot || snowmen.has(tarot)) return;
+  let i = TAROT.indexOf(tarot);
+  if (i < 0) {
+    if (!customSlots.has(tarot)) customSlots.set(tarot, nextCustomSlot++);
+    i = customSlots.get(tarot);
+  }
   const g = makeSnowman(tarot, i);
   g.position.copy(slot(i));
   g.lookAt(camera.position.x, 0, camera.position.z);
   g.scale.setScalar(0.001);
   scene.add(g);
-  snowmen.set(tarot, { group: g, label: g.userData.label, born: performance.now() + (celebrate ? 300 : Math.random() * 900) });
+  snowmen.set(tarot, { group: g, label: g.userData.label, slotIndex: i, born: performance.now() + (celebrate ? 300 : Math.random() * 900) });
   if (celebrate) burst(g.position);
   updateCount();
 }
-function updateCount() { document.querySelector('#snowCount span').textContent = `${snowmen.size} of ${TAROT.length}`; }
+function updateCount() { document.querySelector('#snowCount span').textContent = `${snowmen.size} of ${Math.max(totalRecipients, snowmen.size)}`; }
 
 // sparkle burst when a snowman arrives
 const bursts = [];
@@ -485,19 +561,28 @@ requestAnimationFrame(tick);
 if (demo) window.__xmas = { camera, mailbox, THREE };
 
 /* =================================================================
-   Mailbox UI
+   Mailbox UI & Invitation Popup
    ================================================================= */
 const $ = s => document.querySelector(s);
 const modal = $('#modal'), loginCard = $('#loginCard'), letterCard = $('#letterCard'), adminCard = $('#adminCard');
+const inviteOverlay = $('#inviteOverlay');
 let session = null; // {name, pass}
+let currentInvite = null;
+let currentRsvp = null;
 
 function show(card) {
   modal.hidden = false;
   [loginCard, letterCard, adminCard].forEach(c => { c.hidden = c !== card; });
 }
-function closeModal() { modal.hidden = true; }
+function closeInvitePopup() { inviteOverlay.hidden = true; }
+function closeModal() { closeInvitePopup(); modal.hidden = true; }
 modal.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+inviteOverlay.addEventListener('click', e => { if (e.target.closest('[data-close-invite]')) closeInvitePopup(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!inviteOverlay.hidden) { closeInvitePopup(); return; }
+  if (!modal.hidden) closeModal();
+});
 
 function openMailbox() {
   if (!connected && !demo) { toast('The mailbox isn\'t connected yet. Check back soon! ✉'); return; }
@@ -522,6 +607,70 @@ $('#loginForm').addEventListener('submit', async e => {
   } finally { btn.disabled = false; }
 });
 
+function updateLetterRsvpUI() {
+  const bar = $('#letterInviteBar');
+  const b = $('#letterRsvpBadge');
+  if (!currentInvite?.enabled) { bar.hidden = true; return; }
+  bar.hidden = false;
+  if (currentRsvp?.status === 'accepted') {
+    b.className = 'badge yes'; b.textContent = 'RSVP: Accepted ✓';
+  } else if (currentRsvp?.status === 'declined') {
+    b.className = 'badge no'; b.textContent = 'RSVP: Declined';
+  } else {
+    b.className = 'badge wait'; b.textContent = 'RSVP: Pending';
+  }
+}
+
+function openInvitePopup() {
+  if (!currentInvite?.enabled) return;
+  $('#invitePopupTitle').textContent = currentInvite.title || "You're Invited! 🎄";
+  const meta = $('#inviteMeta');
+  meta.replaceChildren();
+  if (currentInvite.event_date) meta.append(el('span', 'invite-chip', `📅 ${currentInvite.event_date}`));
+  if (currentInvite.event_location) meta.append(el('span', 'invite-chip', `📍 ${currentInvite.event_location}`));
+  meta.hidden = !meta.childElementCount;
+  $('#invitePopupBody').textContent = currentInvite.body || '';
+  $('#invitePopupBody').hidden = !currentInvite.body;
+  $('#rsvpAcceptBtn').textContent = currentInvite.accept_label || "I'll be there! 🎄";
+  $('#rsvpDeclineBtn').textContent = currentInvite.decline_label || "Sorry, can't make it";
+  $('#inviteNote').value = currentRsvp?.note || '';
+  const st = $('#invitePopupStatus');
+  if (currentRsvp?.status) {
+    st.hidden = false;
+    st.textContent = currentRsvp.status === 'accepted'
+      ? 'You previously responded: Going! You can update your response below.'
+      : 'You previously responded: Can\'t make it. You can update your response below.';
+  } else {
+    st.hidden = true;
+  }
+  inviteOverlay.hidden = false;
+}
+
+async function submitRsvp(status) {
+  const acc = $('#rsvpAcceptBtn'), dec = $('#rsvpDeclineBtn');
+  acc.disabled = dec.disabled = true;
+  try {
+    const note = $('#inviteNote').value.trim();
+    const res = await rpc('respond_invitation', {
+      p_name: session.name, p_pass: session.pass, p_status: status, p_note: note,
+    });
+    if (res?.ok) {
+      currentRsvp = { status: res.status, note: res.note, responded_at: res.responded_at };
+      updateLetterRsvpUI();
+      closeInvitePopup();
+      toast(status === 'accepted' ? '🎉 RSVP saved — see you there!' : 'RSVP saved — thanks for letting Kinson know!');
+    }
+  } catch (err) {
+    toast(err.message || 'Could not save RSVP. Please try again.');
+  } finally {
+    acc.disabled = dec.disabled = false;
+  }
+}
+
+$('#openInviteBtn').addEventListener('click', openInvitePopup);
+$('#rsvpAcceptBtn').addEventListener('click', () => submitRsvp('accepted'));
+$('#rsvpDeclineBtn').addEventListener('click', () => submitRsvp('declined'));
+
 async function login(name, pass) {
   const res = await rpc('open_letter', { p_name: name, p_pass: pass });
   if (!res?.ok) return false;
@@ -536,8 +685,12 @@ async function login(name, pass) {
   $('#tarotName').textContent = res.tarot;
   $('#confirmBtn').hidden = !!res.confirmed;
   $('#confirmedMsg').hidden = !res.confirmed;
+  currentInvite = res.invitation || null;
+  currentRsvp = res.rsvp || null;
+  updateLetterRsvpUI();
   show(letterCard);
   letterCard.scrollTop = 0;
+  if (currentInvite?.enabled) openInvitePopup();
   return true;
 }
 
@@ -555,28 +708,183 @@ $('#confirmBtn').addEventListener('click', async () => {
 });
 
 /* ---------- Admin ---------- */
-let report = null, filter = 'all';
+let report = null, filter = 'all', editingName = null;
 const fmt = iso => iso ? new Date(iso).toLocaleString('en-HK', { timeZone: 'Asia/Hong_Kong', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+
 async function loadAdmin() {
   report = await rpc('admin_report', { p_name: session.name, p_pass: session.pass });
   if (!report?.ok) throw new Error('Not allowed');
-  (Array.isArray(report.people) ? report.people : []).forEach(p => { if (p.confirmed_at) spawnSnowman(p.tarot); });
-  renderAdmin(); show(adminCard);
+  const people = Array.isArray(report.people) ? report.people : [];
+  totalRecipients = people.length;
+  people.forEach(p => { if (p.confirmed_at) spawnSnowman(p.tarot); });
+  updateCount();
+  populateTarotSuggestions();
+  fillInviteForm();
+  renderAdmin();
+  show(adminCard);
 }
+
+function populateTarotSuggestions() {
+  const dl = $('#tarotList');
+  if (!dl) return;
+  const used = new Set((report?.people || []).map(p => p.tarot));
+  dl.replaceChildren();
+  TAROT.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t;
+    if (used.has(t)) opt.label = `${t} (in use)`;
+    dl.append(opt);
+  });
+}
+
+function nextUnusedTarot() {
+  const used = new Set((report?.people || []).map(p => p.tarot));
+  return TAROT.find(t => !used.has(t)) || '';
+}
+
+function setAdminView(mode) {
+  $('#adminTableWrap').hidden = mode !== 'table';
+  $('#recipientForm').hidden = mode !== 'editor';
+  $('#adminInvitePanel').hidden = mode !== 'invite';
+}
+
+function openRecipientEditor(person = null) {
+  editingName = person ? person.name : null;
+  $('#recipientError').textContent = '';
+  $('#recipientFormTitle').textContent = person ? `Edit ${person.name}` : 'Add new receiver';
+  $('#recName').value = person ? person.name : '';
+  $('#recTarot').value = person ? (person.tarot || '') : nextUnusedTarot();
+  $('#recPass').value = '';
+  $('#recPass').required = !person;
+  $('#recPass').placeholder = person ? 'Leave blank to keep current password' : 'Set login password';
+  $('#recPassHint').textContent = person ? '(leave blank to keep unchanged)' : '(required)';
+  $('#recLetter').value = person ? (person.letter || '') : '';
+  $('#deleteRecipientBtn').hidden = !person;
+  setAdminView('editor');
+  setTimeout(() => $('#recName').focus(), 30);
+}
+
+$('#addPersonBtn').addEventListener('click', () => openRecipientEditor(null));
+$('#cancelRecipientBtn').addEventListener('click', () => {
+  editingName = null;
+  setAdminView(filter === 'invite' ? 'invite' : 'table');
+});
+
+$('#recipientForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('#saveRecipientBtn'); btn.disabled = true; $('#recipientError').textContent = '';
+  try {
+    const res = await rpc('admin_upsert_recipient', {
+      p_name: session.name,
+      p_pass: session.pass,
+      p_original_name: editingName || '',
+      p_recipient_name: $('#recName').value.trim(),
+      p_recipient_pass: $('#recPass').value,
+      p_tarot: $('#recTarot').value.trim(),
+      p_letter: $('#recLetter').value,
+    });
+    if (!res?.ok) throw new Error('Could not save receiver.');
+    toast(editingName ? `Updated ${res.name} ✓` : `Added ${res.name} ✓`);
+    editingName = null;
+    await loadAdmin();
+  } catch (err) {
+    $('#recipientError').textContent = err.message || 'Could not save receiver.';
+  } finally { btn.disabled = false; }
+});
+
+$('#deleteRecipientBtn').addEventListener('click', async () => {
+  if (!editingName) return;
+  if (!window.confirm(`Delete "${editingName}" and their letter/views? This cannot be undone.`)) return;
+  const btn = $('#deleteRecipientBtn'); btn.disabled = true;
+  try {
+    const res = await rpc('admin_delete_recipient', {
+      p_name: session.name, p_pass: session.pass, p_recipient_name: editingName,
+    });
+    if (!res?.ok) throw new Error('Could not delete receiver.');
+    toast(`Deleted ${editingName}`);
+    editingName = null;
+    await loadAdmin();
+  } catch (err) {
+    $('#recipientError').textContent = err.message || 'Could not delete receiver.';
+  } finally { btn.disabled = false; }
+});
+
+function fillInviteForm() {
+  const inv = report?.invitation || {};
+  $('#invEnabled').checked = inv.enabled !== false;
+  $('#invTitle').value = inv.title || "You're Invited! 🎄";
+  $('#invDate').value = inv.event_date || '';
+  $('#invLocation').value = inv.event_location || '';
+  $('#invBody').value = inv.body || '';
+  $('#invAcceptLabel').value = inv.accept_label || "I'll be there! 🎄";
+  $('#invDeclineLabel').value = inv.decline_label || "Sorry, can't make it";
+  $('#inviteAdminError').textContent = '';
+}
+
+$('#inviteAdminForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('#saveInviteBtn'); btn.disabled = true; $('#inviteAdminError').textContent = '';
+  try {
+    const res = await rpc('admin_save_invitation', {
+      p_name: session.name,
+      p_pass: session.pass,
+      p_enabled: $('#invEnabled').checked,
+      p_title: $('#invTitle').value.trim(),
+      p_body: $('#invBody').value,
+      p_event_date: $('#invDate').value.trim(),
+      p_event_location: $('#invLocation').value.trim(),
+      p_accept_label: $('#invAcceptLabel').value.trim(),
+      p_decline_label: $('#invDeclineLabel').value.trim(),
+    });
+    if (!res?.ok) throw new Error('Could not save invitation.');
+    report.invitation = res.invitation;
+    toast('Invitation updated ✓');
+  } catch (err) {
+    $('#inviteAdminError').textContent = err.message || 'Could not save invitation.';
+  } finally { btn.disabled = false; }
+});
+
 $('#refreshBtn').addEventListener('click', () => loadAdmin().catch(e => toast(e.message)));
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   filter = t.dataset.filter;
+  editingName = null;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
   renderAdmin();
 }));
+
 function renderAdmin() {
   const people = report.people || [];
   const opened = people.filter(p => p.views > 0).length, conf = people.filter(p => p.confirmed_at).length;
+  const accepted = people.filter(p => p.rsvp_status === 'accepted').length;
   const views = people.reduce((s, p) => s + Number(p.views || 0), 0);
   const stats = $('#adminStats'); stats.replaceChildren();
-  [[`${opened}/${people.length}`, 'Letters opened'], [`${people.length - opened}`, 'Not opened yet'], [`${conf}`, 'Snowmen sent'], [`${views}`, 'Total views']]
-    .forEach(([b, s]) => { const d = el('div', 'stat'); d.append(el('b', '', b), el('span', '', s)); stats.append(d); });
+  [
+    [`${opened}/${people.length}`, 'Letters opened'],
+    [`${people.length - opened}`, 'Not opened'],
+    [`${conf}`, 'Snowmen sent'],
+    [`${accepted}`, 'RSVP Going'],
+    [`${views}`, 'Total views'],
+  ].forEach(([b, s]) => { const d = el('div', 'stat'); d.append(el('b', '', b), el('span', '', s)); stats.append(d); });
 
+  if (filter === 'invite') {
+    setAdminView('invite');
+    const rt = $('#rsvpTable'); rt.replaceChildren();
+    rt.append(row('th', ['Name', 'RSVP', 'Note', 'Responded (HKT)']));
+    const responded = people.filter(p => p.rsvp_status);
+    if (!responded.length) {
+      rt.append(row('td', ['No RSVP responses yet.', '', '', '']));
+    } else {
+      responded.forEach(p => {
+        const r = row('td', [p.name, '', p.rsvp_note || '—', fmt(p.rsvp_at)]);
+        r.children[1].append(badge(p.rsvp_status === 'accepted' ? 'Going' : 'Declined', p.rsvp_status === 'accepted' ? 'yes' : 'no'));
+        r.children[2].className = 'ua';
+        rt.append(r);
+      });
+    }
+    return;
+  }
+
+  setAdminView('table');
   const table = $('#adminTable'); table.replaceChildren();
   if (filter === 'log') {
     table.append(row('th', ['When (HKT)', 'Who', 'IP address', 'Device']));
@@ -585,12 +893,20 @@ function renderAdmin() {
     log.forEach(l => { const r = row('td', [fmt(l.viewed_at), l.name, l.ip || '—', l.user_agent || '—']); r.children[2].className = 'ips'; r.children[3].className = 'ua'; table.append(r); });
     return;
   }
-  table.append(row('th', ['Name', 'Snowman', 'Status', 'Views', 'First opened', 'Last opened', 'IP addresses', 'Confirmed']));
+  table.append(row('th', ['Name', 'Snowman', 'Status', 'RSVP', 'Views', 'First opened', 'Last opened', 'IP addresses', 'Confirmed', 'Mail']));
   people.filter(p => filter === 'all' || (filter === 'opened' ? p.views > 0 : !(p.views > 0))).forEach(p => {
-    const r = row('td', [p.name, p.tarot, '', String(p.views || 0), fmt(p.first_viewed), fmt(p.last_viewed), (p.ips || []).join('\n') || '—', '']);
+    const r = row('td', [p.name, p.tarot, '', '', String(p.views || 0), fmt(p.first_viewed), fmt(p.last_viewed), (p.ips || []).join('\n') || '—', '', '']);
     r.children[2].append(badge(p.views > 0 ? 'Opened' : 'Not opened', p.views > 0 ? 'yes' : 'no'));
-    r.children[6].className = 'ips'; r.children[6].style.whiteSpace = 'pre-line';
-    r.children[7].append(p.confirmed_at ? badge(fmt(p.confirmed_at), 'yes') : badge('Not yet', 'wait'));
+    if (p.rsvp_status === 'accepted') r.children[3].append(badge('Going', 'yes'));
+    else if (p.rsvp_status === 'declined') r.children[3].append(badge('Declined', 'no'));
+    else r.children[3].append(badge('Pending', 'wait'));
+    if (p.rsvp_note) r.children[3].append(el('span', 'rsvp-note', p.rsvp_note));
+    r.children[7].className = 'ips'; r.children[7].style.whiteSpace = 'pre-line';
+    r.children[8].append(p.confirmed_at ? badge(fmt(p.confirmed_at), 'yes') : badge('Not yet', 'wait'));
+    const editBtn = el('button', 'ghost edit-btn', '✎ Edit');
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => openRecipientEditor(p));
+    r.children[9].append(editBtn);
     table.append(r);
   });
 }
@@ -611,8 +927,11 @@ let firstLoad = true;
 async function syncSnowmen() {
   if (!connected && !demo) return;
   try {
-    const list = await rpc('confirmed_snowmen');
-    (list || []).forEach(t => spawnSnowman(t, { celebrate: !firstLoad }));
+    const data = await rpc('scene_snowmen');
+    const list = Array.isArray(data) ? data : (data?.confirmed || []);
+    if (typeof data?.total === 'number' && data.total > 0) totalRecipients = data.total;
+    list.forEach(t => spawnSnowman(t, { celebrate: !firstLoad }));
+    updateCount();
     firstLoad = false;
   } catch { /* offline — try again later */ }
 }

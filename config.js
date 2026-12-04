@@ -15,12 +15,15 @@ export const CONFIG = {
   SIGNATURE: 'Kinson',
 };
 
-// One snowman per letter, in the same order as the seed file.
+// One snowman per letter (plus extra tarot names for newly added recipients).
 export const TAROT = [
   'The Fool', 'The Magician', 'The High Priestess', 'The Empress', 'The Emperor',
   'The Hierophant', 'The Chariot', 'Strength', 'The Hermit', 'Wheel of Fortune',
   'Justice', 'The Hanged Man', 'Temperance', 'The Star', 'The Moon', 'The Sun',
   'Judgement', 'The World', 'Ace of Cups', 'Ace of Wands', 'Ace of Swords',
   'Ace of Pentacles', 'Knight of Swords', 'Queen of Cups', 'Queen of Wands',
-  'King of Wands', 'Page of Pentacles',
+  'King of Wands', 'Page of Pentacles', 'Knight of Cups',
+  'Knight of Wands', 'Knight of Pentacles', 'Queen of Swords', 'Queen of Pentacles',
+  'King of Cups', 'King of Swords', 'King of Pentacles', 'Page of Cups',
+  'Page of Wands', 'Page of Swords', 'The Lovers', 'The Tower',
 ];

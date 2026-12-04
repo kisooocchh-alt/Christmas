@@ -55,13 +55,20 @@
         <span class="label">Your snowman</span>
         <strong id="tarotName"></strong>
       </div>
+      <div id="letterInviteBar" class="letter-invite-bar" hidden>
+        <button id="openInviteBtn" class="ghost invite-reopen" type="button">🎉 View Invitation</button>
+        <span id="letterRsvpBadge" class="badge wait">No RSVP yet</span>
+      </div>
       <button id="confirmBtn" class="primary">I've read it, send my snowman out ☃</button>
       <p id="confirmedMsg" class="muted center" hidden>Your snowman is already standing in the snow. ❄</p>
     </section>
 
     <section id="adminCard" class="card admin" role="dialog" aria-modal="true" aria-labelledby="adminTitle" hidden>
       <button class="x" data-close aria-label="Close">×</button>
-      <h2 id="adminTitle">Mailbox report</h2>
+      <div class="admin-head">
+        <h2 id="adminTitle">Mailbox report</h2>
+        <button id="addPersonBtn" class="primary sm" type="button">+ Add person</button>
+      </div>
       <div class="stats" id="adminStats"></div>
       <div class="toolbar">
         <div class="tabs" role="tablist">
@@ -69,10 +76,102 @@
           <button class="tab" data-filter="opened">Opened</button>
           <button class="tab" data-filter="unopened">Not opened</button>
           <button class="tab" data-filter="log">Activity log</button>
+          <button class="tab" data-filter="invite">🎉 Invitation</button>
         </div>
         <button id="refreshBtn" class="ghost">↻ Refresh</button>
       </div>
-      <div class="table-wrap"><table id="adminTable"></table></div>
+
+      <div id="adminTableWrap" class="table-wrap"><table id="adminTable"></table></div>
+
+      <!-- Add / Edit Receiver Form -->
+      <form id="recipientForm" class="admin-panel" hidden>
+        <div class="panel-head">
+          <h3 id="recipientFormTitle">Add receiver</h3>
+          <button id="cancelRecipientBtn" class="ghost" type="button">← Back</button>
+        </div>
+        <div class="form-grid">
+          <label>Name
+            <input id="recName" required autocomplete="off" placeholder="e.g. Hailey">
+          </label>
+          <label>Snowman (Tarot)
+            <input id="recTarot" required list="tarotList" autocomplete="off" placeholder="e.g. Knight of Cups">
+            <datalist id="tarotList"></datalist>
+          </label>
+        </div>
+        <label>Password <span id="recPassHint" class="hint-inline"></span>
+          <input id="recPass" type="text" autocomplete="off" placeholder="Enter password">
+        </label>
+        <label>Letter
+          <textarea id="recLetter" rows="7" placeholder="Dear ..."></textarea>
+        </label>
+        <p id="recipientError" class="error" role="alert"></p>
+        <div class="panel-actions">
+          <button id="deleteRecipientBtn" class="danger" type="button" hidden>Delete receiver</button>
+          <div class="spacer"></div>
+          <button id="saveRecipientBtn" class="primary sm" type="submit">Save receiver</button>
+        </div>
+      </form>
+
+      <!-- Shared Invitation Editor -->
+      <div id="adminInvitePanel" class="admin-panel" hidden>
+        <form id="inviteAdminForm">
+          <label class="toggle-row">
+            <input id="invEnabled" type="checkbox">
+            <span>Show invitation popup automatically when people open their letter</span>
+          </label>
+          <label>Invitation Title
+            <input id="invTitle" required placeholder="You're Invited! 🎄">
+          </label>
+          <div class="form-grid">
+            <label>Date &amp; Time <span class="hint-inline">(optional)</span>
+              <input id="invDate" placeholder="e.g. Dec 25, 7:00 PM">
+            </label>
+            <label>Location <span class="hint-inline">(optional)</span>
+              <input id="invLocation" placeholder="e.g. Kinson's place">
+            </label>
+          </div>
+          <label>Invitation Message
+            <textarea id="invBody" rows="4" placeholder="Write your invitation message..."></textarea>
+          </label>
+          <div class="form-grid">
+            <label>Accept Button Text
+              <input id="invAcceptLabel" placeholder="I'll be there! 🎄">
+            </label>
+            <label>Decline Button Text
+              <input id="invDeclineLabel" placeholder="Sorry, can't make it">
+            </label>
+          </div>
+          <p id="inviteAdminError" class="error" role="alert"></p>
+          <div class="panel-actions">
+            <div class="spacer"></div>
+            <button id="saveInviteBtn" class="primary sm" type="submit">Save invitation</button>
+          </div>
+        </form>
+
+        <h3 class="subhead">RSVP Responses</h3>
+        <div class="table-wrap"><table id="rsvpTable"></table></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Invitation Popup (appears on top of letter when opened) -->
+  <div id="inviteOverlay" class="modal invite-overlay" hidden>
+    <div class="backdrop" data-close-invite></div>
+    <section id="inviteCard" class="card invite-card" role="dialog" aria-modal="true" aria-labelledby="invitePopupTitle">
+      <button class="x" data-close-invite aria-label="Close">×</button>
+      <div class="invite-badge">🎄 Invitation</div>
+      <h2 id="invitePopupTitle">You're Invited!</h2>
+      <div id="inviteMeta" class="invite-meta" hidden></div>
+      <div id="invitePopupBody" class="invite-body"></div>
+      <label class="invite-note-label">Leave a quick note for Kinson <span class="hint-inline">(optional)</span>
+        <input id="inviteNote" maxlength="300" placeholder="e.g. Bringing dessert! / See you there!">
+      </label>
+      <p id="invitePopupStatus" class="invite-status" hidden></p>
+      <div class="invite-actions">
+        <button id="rsvpAcceptBtn" class="primary accept-btn" type="button">I'll be there! 🎄</button>
+        <button id="rsvpDeclineBtn" class="ghost decline-btn" type="button">Sorry, can't make it</button>
+      </div>
+      <button class="link-btn" data-close-invite type="button">Close &amp; read my letter</button>
     </section>
   </div>
 
