@@ -90,7 +90,7 @@
         </div>
         <div class="form-grid">
           <label>Name
-            <input id="recName" required autocomplete="off" placeholder="e.g. Hailey">
+            <input id="recName" required autocomplete="off" placeholder="e.g. Friend's name">
           </label>
           <label>Snowman (Tarot)
             <input id="recTarot" required list="tarotList" autocomplete="off" placeholder="e.g. Knight of Cups">
@@ -157,7 +157,7 @@
   <div id="inviteOverlay" class="modal invite-overlay" hidden>
     <div class="backdrop" data-close-invite></div>
     <section id="inviteCard" class="card invite-card" role="dialog" aria-modal="true" aria-labelledby="invitePopupTitle">
-      <button class="x" data-close-invite aria-label="Close">×</button>
+      <button id="inviteCloseX" class="x" data-close-invite aria-label="Close">×</button>
       <div class="invite-badge">🎄 Invitation</div>
       <h2 id="invitePopupTitle">You're Invited!</h2>
       <div id="inviteMeta" class="invite-meta" hidden></div>
@@ -170,7 +170,7 @@
         <button id="rsvpAcceptBtn" class="primary accept-btn" type="button">I'll be there! 🎄</button>
         <button id="rsvpDeclineBtn" class="ghost decline-btn" type="button">Sorry, can't make it</button>
       </div>
-      <button class="link-btn" data-close-invite type="button">Close &amp; read my letter</button>
+      <button id="inviteCloseLink" class="link-btn" data-close-invite type="button">Close &amp; read my letter</button>
     </section>
   </div>
 
@@ -188,6 +188,6 @@
     </section>
   </div>
 
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

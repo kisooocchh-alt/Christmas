@@ -37,9 +37,9 @@ const demoState = {
   },
   rsvps: {},
   people: TAROT.slice(0, 28).map((t, i) => ({
-    name: i === 27 ? 'Hailey' : `Person ${i + 1}`,
+    name: `Person ${i + 1}`,
     tarot: t,
-    letter: `Dear ${i === 27 ? 'Hailey' : `Person ${i + 1}`},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!`,
+    letter: `Dear Person ${i + 1},\n\nThis is a preview letter. The real one comes from the database.\n\nMerry Christmas!`,
     sort_order: i + 1,
   })),
 };
@@ -796,15 +796,18 @@ function show(card) {
   modal.hidden = false;
   [loginCard, letterCard, adminCard].forEach(c => { c.hidden = c !== card; });
 }
+const canCloseInvite = () => currentRsvp?.status === 'accepted';
 function closePityPopup() { pityOverlay.hidden = true; }
 function closeInvitePopup() { closePityPopup(); inviteOverlay.hidden = true; }
 function closeModal() { closeInvitePopup(); modal.hidden = true; }
 modal.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
-inviteOverlay.addEventListener('click', e => { if (e.target.closest('[data-close-invite]')) closeInvitePopup(); });
+inviteOverlay.addEventListener('click', e => {
+  if (e.target.closest('[data-close-invite]') && canCloseInvite()) closeInvitePopup();
+});
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!pityOverlay.hidden) return; // Keep pity prompt open until user accepts
-  if (!inviteOverlay.hidden) { closeInvitePopup(); return; }
+  if (!inviteOverlay.hidden) { if (canCloseInvite()) closeInvitePopup(); return; }
   if (!modal.hidden) closeModal();
 });
 
@@ -858,6 +861,9 @@ function openInvitePopup() {
   $('#rsvpAcceptBtn').textContent = currentInvite.accept_label || "I'll be there! 🎄";
   $('#rsvpDeclineBtn').textContent = currentInvite.decline_label || "Sorry, can't make it";
   $('#inviteNote').value = currentRsvp?.note || '';
+  const accepted = canCloseInvite();
+  $('#inviteCloseX').hidden = !accepted;
+  $('#inviteCloseLink').hidden = !accepted;
   const st = $('#invitePopupStatus');
   if (currentRsvp?.status) {
     st.hidden = false;
